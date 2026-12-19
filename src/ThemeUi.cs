@@ -173,7 +173,8 @@ partial class MainForm
             ShowInTaskbar = false,
             BackColor = CBg,
             ForeColor = CFg,
-            Font = Font
+            Font = Font,
+            Icon = Icon
         };
         ApplyDarkTitleBar(f);
         return f;

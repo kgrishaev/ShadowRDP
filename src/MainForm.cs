@@ -885,15 +885,25 @@ partial class MainForm : Form
             Info inf = Gather(pc, false);
             bool w7 = mode == 2 || (mode == 0 && inf.Build > 0 && inf.Build < 9600);
             string output = null;
+            int qCode = 0;
             List<Sess> found = new List<Sess>();
             Dictionary<string, string> idle = new Dictionary<string, string>();
             if (!w7)
             {
-                output = Run("query.exe", "session /server:" + pc, 25000);
-                found = Parse(output);
-                if (found.Count > 0)
+                qCode = RunEx("query.exe", "session /server:" + pc, out output, 25000);
+                if (qCode == 0)
                 {
-                    try { idle = ParseIdle(Run("query.exe", "user /server:" + pc, 20000)); } catch { }
+                    found = Parse(output);
+                    if (found.Count > 0)
+                    {
+                        try
+                        {
+                            string uOut;
+                            if (RunEx("query.exe", "user /server:" + pc, out uOut, 20000) == 0)
+                                idle = ParseIdle(uOut);
+                        }
+                        catch { }
+                    }
                 }
             }
             try
@@ -926,8 +936,7 @@ partial class MainForm : Form
                         SetStatus("Win7: нажмите «Предложить помощь» (удалённый помощник)", CWarn);
                     else if (found.Count == 0)
                     {
-                        string msg = output == null ? "" : output.Trim().Replace("\r", " ").Replace("\n", " ");
-                        SetStatus(msg.Length > 0 ? msg : "Сессии не найдены", CBad);
+                        SetStatus(FormatQueryError(output, qCode), CBad);
                     }
                     else
                     {
@@ -1232,14 +1241,15 @@ partial class MainForm : Form
         string pc = GetPc(); if (pc == null) return;
         uint val = chkControl.Checked ? (chkNoConsent.Checked ? 2u : 1u) : (chkNoConsent.Checked ? 4u : 3u);
         if (MessageBox.Show(this,
-            "На " + pc + " будет записано Shadow=" + val + " в политику Terminal Services\nи добавлено правило брандмауэра для RdpSa.exe.\n\n" +
-            "Если параметр задаётся доменной политикой, она может его перезаписать.\nПродолжить?",
+            "На " + pc + " будет записано:\n• Shadow=" + val + " в политику Terminal Services\n• AllowRemoteRPC=1 (для удалённого запроса сеансов)\n• правило брандмауэра для RdpSa.exe\n\n" +
+            "Если параметр Shadow задаётся доменной политикой, она может его перезаписать.\nПродолжить?",
             "Включить shadow", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        Bg("Настраиваю " + pc + " ...", "Shadow включён на " + pc + " (значение " + val + "). Нажмите «Найти» для проверки", "enable-shadow", pc,
+        Bg("Настраиваю " + pc + " ...", "Shadow и AllowRemoteRPC включены на " + pc + " (Shadow=" + val + "). Нажмите «Найти» для проверки", "enable-shadow", pc,
             delegate
             {
                 uint rv = RegWrite(pc, PolKey, "Shadow", val);
                 if (rv != 0) return "Не удалось записать реестр, код " + rv;
+                try { RegWrite(pc, @"SYSTEM\CurrentControlSet\Control\Terminal Server", "AllowRemoteRPC", 1u); } catch { }
                 string fw = RemoteCmd(pc, "netsh.exe advfirewall firewall add rule name=\"Remote Desktop Shadow (ShadowRDP)\" dir=in action=allow " +
                     "program=\"%SystemRoot%\\system32\\RdpSa.exe\" enable=yes profile=any protocol=TCP");
                 return fw.Length > 0 ? "Реестр записан, но брандмауэр: " + fw : "";

@@ -406,10 +406,20 @@ partial class MainForm
             foreach (var b in btns) b.Enabled = false;
             new Thread(delegate()
             {
-                string o = Run("query.exe", "session /server:" + pc, 25000);
-                var found = Parse(o);
+                string o;
+                int qCode = RunEx("query.exe", "session /server:" + pc, out o, 25000);
+                var found = qCode == 0 ? Parse(o) : new List<Sess>();
                 var idle = new Dictionary<string, string>();
-                if (found.Count > 0) { try { idle = ParseIdle(Run("query.exe", "user /server:" + pc, 20000)); } catch { } }
+                if (found.Count > 0)
+                {
+                    try
+                    {
+                        string uOut;
+                        if (RunEx("query.exe", "user /server:" + pc, out uOut, 20000) == 0)
+                            idle = ParseIdle(uOut);
+                    }
+                    catch { }
+                }
                 try
                 {
                     f.BeginInvoke(new Action(delegate
@@ -425,10 +435,10 @@ partial class MainForm
                             lv.Items.Add(it);
                         }
                         lv.EndUpdate();
-                        if (found.Count == 0)
+                        if (qCode != 0 || found.Count == 0)
                         {
-                            string m = o.Trim().Replace("\r", " ").Replace("\n", " ");
-                            lbl.Text = m.Length > 0 ? m : "Сеансов не найдено"; lbl.ForeColor = CBad;
+                            lbl.Text = FormatQueryError(o, qCode);
+                            lbl.ForeColor = CBad;
                         }
                         else
                         {

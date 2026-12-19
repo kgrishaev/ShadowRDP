@@ -612,14 +612,45 @@ partial class MainForm
         }
     }
 
+    static bool IsValidSessionState(string st)
+    {
+        if (string.IsNullOrEmpty(st)) return false;
+        string s = st.ToLowerInvariant();
+        return s.StartsWith("act") || s.StartsWith("disc") || s.StartsWith("conn") || s.StartsWith("list") ||
+               s.StartsWith("down") || s.StartsWith("init") || s.StartsWith("reset") || s.StartsWith("shadow") ||
+               s.StartsWith("акт") || s.StartsWith("откл") || s.StartsWith("диск") || s.StartsWith("подкл") ||
+               s.StartsWith("прием") || s.StartsWith("приём") || s.StartsWith("просл") || s.StartsWith("сброс") || s.StartsWith("выкл");
+    }
+
+    static bool IsQueryErrorLine(string line)
+    {
+        return line.StartsWith("Ошибка", StringComparison.OrdinalIgnoreCase) ||
+               line.StartsWith("Error", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static string FormatQueryError(string raw, int code)
+    {
+        string msg = (raw ?? "").Trim().Replace("\r", " ").Replace("\n", " ");
+        msg = Regex.Replace(msg, @"\s+", " ");
+        if (Regex.IsMatch(msg, @"(?:Ошибка|Error)\s*\[?5\]?", RegexOptions.IgnoreCase))
+            return "Отказано в доступе (ошибка 5): проверьте права администратора или AllowRemoteRPC=1 на ПК";
+        if (Regex.IsMatch(msg, @"(?:Ошибка|Error)\s*\[?1722\]?", RegexOptions.IgnoreCase))
+            return "RPC-сервер недоступен (ошибка 1722): ПК выключен или закрыт брандмауэром";
+        if (msg.Length > 0) return msg;
+        return code != 0 ? "query.exe вернул код " + code : "Сессии не найдены";
+    }
+
     static List<Sess> Parse(string text)
     {
         var res = new List<Sess>();
+        if (string.IsNullOrEmpty(text)) return res;
         foreach (var raw in text.Split('\n'))
         {
             string line = raw.TrimEnd('\r').TrimStart('>', ' ');
+            if (line.Length == 0 || IsQueryErrorLine(line)) continue;
             var m = Regex.Match(line, @"^(.*?)\s+(\d+)\s+(\S+)");
             if (!m.Success) continue;
+            if (!IsValidSessionState(m.Groups[3].Value)) continue;
             int id = int.Parse(m.Groups[2].Value);
             if (id <= 0 || id >= 65536) continue;
             var toks = m.Groups[1].Value.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
@@ -640,11 +671,14 @@ partial class MainForm
     static List<string[]> ParseUsers(string text)
     {
         var res = new List<string[]>();
+        if (string.IsNullOrEmpty(text)) return res;
         foreach (var raw in text.Split('\n'))
         {
             string line = raw.TrimEnd('\r').TrimStart('>', ' ');
+            if (line.Length == 0 || IsQueryErrorLine(line)) continue;
             var m = Regex.Match(line, @"^(.*?)\s+(\d+)\s+(\S+)");
             if (!m.Success) continue;
+            if (!IsValidSessionState(m.Groups[3].Value)) continue;
             var toks = m.Groups[1].Value.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             if (toks.Length == 0) continue;
             res.Add(new string[] { toks[0], m.Groups[2].Value, m.Groups[3].Value });
@@ -655,11 +689,14 @@ partial class MainForm
     static Dictionary<string, string> ParseIdle(string text)
     {
         var res = new Dictionary<string, string>();
+        if (string.IsNullOrEmpty(text)) return res;
         foreach (var raw in text.Split('\n'))
         {
             string line = raw.TrimEnd('\r').TrimStart('>', ' ');
+            if (line.Length == 0 || IsQueryErrorLine(line)) continue;
             var m = Regex.Match(line, @"^(.*?)\s+(\d+)\s+(\S+)(.*)$");
             if (!m.Success) continue;
+            if (!IsValidSessionState(m.Groups[3].Value)) continue;
             string id = m.Groups[2].Value;
             string tail = m.Groups[4].Value.Trim();
             if (tail.Length == 0) continue;
