@@ -59,7 +59,7 @@ partial class MainForm
                     if (PingHost(pc, 800, out ip, out pi))
                     {
                         string o;
-                        if (RunEx("query.exe", "user /server:" + pc, out o, 15000) == 0)
+                        if (RunEx("query.exe", "user /server:" + pc, out o, 15000) >= 0)
                             foreach (var r in ParseUsers(o))
                                 if (q.Length == 0 || r[0].IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) rows.Add(r);
                     }

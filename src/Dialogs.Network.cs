@@ -408,14 +408,14 @@ partial class MainForm
             {
                 string o;
                 int qCode = RunEx("query.exe", "session /server:" + pc, out o, 25000);
-                var found = qCode == 0 ? Parse(o) : new List<Sess>();
+                var found = qCode >= 0 ? Parse(o) : new List<Sess>();
                 var idle = new Dictionary<string, string>();
                 if (found.Count > 0)
                 {
                     try
                     {
                         string uOut;
-                        if (RunEx("query.exe", "user /server:" + pc, out uOut, 20000) == 0)
+                        if (RunEx("query.exe", "user /server:" + pc, out uOut, 20000) >= 0)
                             idle = ParseIdle(uOut);
                     }
                     catch { }
@@ -435,7 +435,7 @@ partial class MainForm
                             lv.Items.Add(it);
                         }
                         lv.EndUpdate();
-                        if (qCode != 0 || found.Count == 0)
+                        if (found.Count == 0)
                         {
                             lbl.Text = FormatQueryError(o, qCode);
                             lbl.ForeColor = CBad;

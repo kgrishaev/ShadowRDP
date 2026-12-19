@@ -891,7 +891,7 @@ partial class MainForm : Form
             if (!w7)
             {
                 qCode = RunEx("query.exe", "session /server:" + pc, out output, 25000);
-                if (qCode == 0)
+                if (qCode >= 0)
                 {
                     found = Parse(output);
                     if (found.Count > 0)
@@ -899,7 +899,7 @@ partial class MainForm : Form
                         try
                         {
                             string uOut;
-                            if (RunEx("query.exe", "user /server:" + pc, out uOut, 20000) == 0)
+                            if (RunEx("query.exe", "user /server:" + pc, out uOut, 20000) >= 0)
                                 idle = ParseIdle(uOut);
                         }
                         catch { }
