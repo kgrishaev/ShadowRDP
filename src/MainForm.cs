@@ -12,7 +12,7 @@ partial class MainForm : Form
 {
     // ---------- контролы ----------
     TextBox txtPc, txtTreeFilter, txtReason;
-    Button btnMode, btnFind, btnConnect, btnC, btnMgmt, btnRdp, btnMsg, btnLogoff, btnMore, btnAdd, btnDel, btnFiles, btnView;
+    Button btnMode, btnFind, btnConnect, btnC, btnMgmt, btnRdp, btnMsg, btnLogoff, btnMore, btnAdd, btnDel, btnFiles, btnView, btnCopyInfo;
     Label lblCredBadge, lblPcsCount, status, statusHint;
     int modeIdx;
     static string ReasonField = "";
@@ -311,7 +311,17 @@ partial class MainForm : Form
             TabStop = false,
             Cursor = Cursors.Default
         };
+        btnCopyInfo = MakeButton("Копировать", CTool, CFg);
+        btnCopyInfo.Font = fSmall;
+        btnCopyInfo.Size = new Size(92, 24);
+        btnCopyInfo.Location = new Point(568, 8);
+        btnCopyInfo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnCopyInfo.Visible = false;
+        btnCopyInfo.Click += delegate { CopyPcSummary(); };
+        tip.SetToolTip(btnCopyInfo, "Скопировать сводку по ПК в буфер обмена (для тикета HelpDesk)");
+        infoCard.Controls.Add(btnCopyInfo);
         infoCard.Controls.Add(rtb);
+        btnCopyInfo.BringToFront();
         AddSeg("Введите имя компьютера и нажмите Enter — здесь появится сводка по системе, ресурсам и политике Shadow.", CDim);
 
         // карточка сессий
@@ -593,6 +603,7 @@ partial class MainForm : Form
     {
         moreMenu = MakeMenu();
         moreMenu.Items.Add("Обновить информацию", null, delegate { Find(); });
+        moreMenu.Items.Add("Скопировать сводку ПК", null, delegate { CopyPcSummary(); });
         moreMenu.Items.Add("Найти пользователя по сети...", null, delegate { FindUser(); });
         moreMenu.Items.Add(new ToolStripSeparator());
 
@@ -615,6 +626,8 @@ partial class MainForm : Form
         moreMenu.Items.Add(mDiag);
 
         var mUsers = MakeSubMenu("Пользователи и сеансы");
+        mUsers.DropDownItems.Add("Карточка пользователя AD...", null, delegate { ShowAdUser(); });
+        mUsers.DropDownItems.Add(new ToolStripSeparator());
         mUsers.DropDownItems.Add("Сеансы пользователей...", null, delegate { ShowSessions(); });
         mUsers.DropDownItems.Add("RDP-входы на ПК...", null, delegate { ShowRdpLogins(); });
         mUsers.DropDownItems.Add("Последние входы пользователей...", null, delegate { ShowLastLogons(); });
@@ -633,6 +646,8 @@ partial class MainForm : Form
         mMaint.DropDownItems.Add("Сообщить, когда ПК появится в сети", null, delegate { WatchPc(); });
         mMaint.DropDownItems.Add(new ToolStripSeparator());
         mMaint.DropDownItems.Add("Обновить политики (gpupdate)", null, delegate { GpUpdate(); });
+        mMaint.DropDownItems.Add("Быстрые скрипты / команды...", null, delegate { ShowScripts(); });
+        mMaint.DropDownItems.Add("Редактор hosts...", null, delegate { ShowHosts(); });
         mMaint.DropDownItems.Add("Очистка Temp / кэша...", null, delegate { ShowTempClean(); });
         mMaint.DropDownItems.Add("Включить Shadow на ПК...", null, delegate { EnableShadow(); });
         moreMenu.Items.Add(mMaint);
@@ -813,6 +828,9 @@ partial class MainForm : Form
 
     void ShowInfo(Info i, string pc, bool w7, int mode)
     {
+        lastInfoPc = pc;
+        lastInfo = i;
+        if (btnCopyInfo != null) btnCopyInfo.Visible = true;
         rtb.Clear();
         if (i.Up) { AddSeg("● " + pc + " онлайн", CGood); AddSeg("    " + i.Ip + "  ·  " + i.PingInfo, CDim); }
         else AddSeg("✗ нет ответа на ping (" + i.PingInfo + ")", CBad);
@@ -1502,6 +1520,9 @@ partial class MainForm : Form
         if (args.Remove("--events")) f.Shown += delegate { f.txtPc.Text = "localhost"; f.BeginInvoke(new Action(f.ShowEvents)); };
         if (args.Remove("--logons")) f.Shown += delegate { f.txtPc.Text = "localhost"; f.BeginInvoke(new Action(f.ShowLastLogons)); };
         if (args.Remove("--temp")) f.Shown += delegate { f.txtPc.Text = "localhost"; f.BeginInvoke(new Action(f.ShowTempClean)); };
+        if (args.Remove("--aduser")) f.Shown += delegate { f.BeginInvoke(new Action(f.ShowAdUser)); };
+        if (args.Remove("--hosts")) f.Shown += delegate { f.txtPc.Text = "localhost"; f.BeginInvoke(new Action(f.ShowHosts)); };
+        if (args.Remove("--scripts")) f.Shown += delegate { f.txtPc.Text = "localhost"; f.BeginInvoke(new Action(f.ShowScripts)); };
         bool shot = args.Remove("--shot");
         if (args.Count > 0) f.Shown += delegate { f.txtPc.Text = args[0]; f.Find(); };
         if (shot) f.Shown += delegate { f.BeginInvoke(new Action(f.Screenshot)); };

@@ -165,7 +165,7 @@ partial class MainForm
             }
             var r = new Rectangle(e.Bounds.X + 10, e.Bounds.Y, e.Bounds.Width - 12, e.Bounds.Height);
             TextRenderer.DrawText(e.Graphics, e.SubItem.Text, lv.Font, r, fore,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         };
         lv.ColumnClick += delegate(object s, ColumnClickEventArgs e)
         {

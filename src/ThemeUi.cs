@@ -322,7 +322,7 @@ partial class MainForm
             e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
         var r = new Rectangle(e.Bounds.X + 10, e.Bounds.Y, e.Bounds.Width - 12, e.Bounds.Height);
         TextRenderer.DrawText(e.Graphics, e.Header.Text, fHead, r, CDim,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 
     void DrawSub(object s, DrawListViewSubItemEventArgs e)
@@ -340,7 +340,7 @@ partial class MainForm
         else if (lv == list && e.ColumnIndex == 2 && !sel) fore = CDim;
         var r = new Rectangle(e.Bounds.X + 10, e.Bounds.Y, e.Bounds.Width - 12, e.Bounds.Height);
         TextRenderer.DrawText(e.Graphics, e.SubItem.Text, lv.Font, r, fore,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 
     void FitColumns()
