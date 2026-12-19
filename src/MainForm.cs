@@ -841,7 +841,18 @@ partial class MainForm : Form
             if (!string.IsNullOrEmpty(i.User)) KV("Пользователь", i.User);
             if (i.Boot.HasValue) KV("Аптайм", Uptime(i.Boot.Value));
             Nl();
-            if (i.Cpu >= 0) KV("CPU", i.Cpu + "%");
+            if (i.Cpu >= 0)
+            {
+                AddSeg("CPU: ", CDim);
+                AddSeg(i.Cpu + "%", i.Cpu >= 90 ? CBad : (i.Cpu >= 75 ? CWarn : CFg));
+                if (i.CpuTemp.HasValue) AddSeg(" (" + i.CpuTemp.Value.ToString("0") + " °C)", TempColor(i.CpuTemp.Value));
+                AddSeg("     ", CFg);
+            }
+            else if (i.CpuTemp.HasValue)
+            {
+                AddSeg("ЦП: ", CDim);
+                AddSeg(i.CpuTemp.Value.ToString("0") + " °C     ", TempColor(i.CpuTemp.Value));
+            }
             if (i.RamTotalMb > 0) KV("RAM", ((i.RamTotalMb - i.RamFreeMb) / 1024.0).ToString("0.0") + " / " + (i.RamTotalMb / 1024.0).ToString("0.0") + " ГБ");
             if (i.DiskTotalGb > 0) KV("Диск C:", "свободно " + i.DiskFreeGb.ToString("0") + " из " + i.DiskTotalGb.ToString("0") + " ГБ");
             if (i.Mac != null) KV("MAC", i.Mac);
@@ -849,8 +860,15 @@ partial class MainForm : Form
         }
         AddSeg(i.Port ? "✓ RDP 3389 доступен" : "✗ порт 3389 закрыт", i.Port ? CGood : CBad);
         AddSeg("     ", CFg);
-        if (i.WmiError == null) AddSeg("✓ права администратора (WMI)", CGood);
+        if (i.WmiError == null) AddSeg("✓ WMI (админ)", CGood);
         else AddSeg("✗ WMI: " + i.WmiError, CBad);
+        if (!string.IsNullOrEmpty(i.DiskHealth))
+        {
+            AddSeg("     ", CFg);
+            Color dc = i.DiskHealthSev == 2 ? CBad : (i.DiskHealthSev == 1 ? CWarn : CGood);
+            string dp = i.DiskHealthSev == 2 ? "✗ Диски: " : (i.DiskHealthSev == 1 ? "⚠ Диски: " : "✓ Диски: ");
+            AddSeg(dp + i.DiskHealth, dc);
+        }
         Nl();
         if (w7)
         {

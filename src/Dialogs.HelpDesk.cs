@@ -29,9 +29,11 @@ partial class MainForm
         if (!string.IsNullOrEmpty(i.Os)) sb.AppendLine("ОС: " + i.Os + (i.Build > 0 ? " (сборка " + i.Build + ")" : ""));
         if (!string.IsNullOrEmpty(i.User)) sb.AppendLine("Пользователь: " + i.User);
         if (i.Boot.HasValue) sb.AppendLine("Аптайм: " + Uptime(i.Boot.Value) + " (с " + i.Boot.Value.ToString("dd.MM.yyyy HH:mm") + ")");
-        if (i.Cpu >= 0) sb.AppendLine("CPU: " + i.Cpu + "%");
+        if (i.Cpu >= 0 || i.CpuTemp.HasValue)
+            sb.AppendLine("CPU: " + (i.Cpu >= 0 ? i.Cpu + "%" : "-") + (i.CpuTemp.HasValue ? " (" + i.CpuTemp.Value.ToString("0") + " °C)" : ""));
         if (i.RamTotalMb > 0) sb.AppendLine("RAM: занято " + ((i.RamTotalMb - i.RamFreeMb) / 1024.0).ToString("0.0") + " / " + (i.RamTotalMb / 1024.0).ToString("0.0") + " ГБ");
         if (i.DiskTotalGb > 0) sb.AppendLine("Диск C:: свободно " + i.DiskFreeGb.ToString("0") + " из " + i.DiskTotalGb.ToString("0") + " ГБ");
+        if (!string.IsNullOrEmpty(i.DiskHealth)) sb.AppendLine("Состояние дисков: " + i.DiskHealth);
         if (!string.IsNullOrEmpty(i.Mac)) sb.AppendLine("MAC: " + i.Mac);
         sb.AppendLine("RDP 3389: " + (i.Port ? "доступен" : "закрыт") + " | WMI: " + (i.WmiError == null ? "OK" : i.WmiError));
         if (i.Shadow.HasValue) sb.AppendLine("Политика Shadow: " + i.Shadow.Value);

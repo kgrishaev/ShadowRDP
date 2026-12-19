@@ -700,13 +700,56 @@ partial class MainForm
                             "свободно " + Gb(fr) + " из " + Gb(size) + " (занято " + used.ToString("0") + "%)",
                             (fr < 5368709120.0 && used >= 75) ? "Мало места" : PctWord(used), (fr < 5368709120.0 && used >= 75) ? CBad : PctColor(used));
                     });
-                    add("ФИЗИЧЕСКИЕ ДИСКИ", "", "", CAccent);
-                    WmiEach(sc, "SELECT Model,Status,Size,InterfaceType FROM Win32_DiskDrive", delegate(ManagementObject o)
+                    add("ФИЗИЧЕСКИЕ ДИСКИ И ЗДОРОВЬЕ (SMART)", "", "", CAccent);
+                    bool gotStorage = false;
+                    try
                     {
-                        string st = Convert.ToString(o["Status"]);
-                        bool ok = string.Equals(st, "OK", StringComparison.OrdinalIgnoreCase);
-                        add(Convert.ToString(o["Model"]).Trim(), Gb(Convert.ToDouble(o["Size"] ?? 0)) + "  " + Convert.ToString(o["InterfaceType"]), ok ? "OK" : st, ok ? (object)CGood : CBad);
-                    });
+                        var st = Scope(pc, @"root\Microsoft\Windows\Storage");
+                        st.Connect();
+                        var rel = new Dictionary<string, string>();
+                        try
+                        {
+                            WmiEach(st, "SELECT DeviceId,Temperature,Wear,PowerOnHours,ReadErrorsTotal,WriteErrorsTotal FROM MSFT_StorageReliabilityCounter", delegate(ManagementObject o)
+                            {
+                                string did = Convert.ToString(o["DeviceId"]) ?? "";
+                                var parts = new List<string>();
+                                int dt = Convert.ToInt32(o["Temperature"] ?? 0);
+                                if (dt > 5 && dt < 110) parts.Add(dt + " °C");
+                                int wear = Convert.ToInt32(o["Wear"] ?? 0);
+                                if (wear > 0 && wear <= 100) parts.Add("износ " + wear + "%");
+                                ulong hrs = Convert.ToUInt64(o["PowerOnHours"] ?? 0);
+                                if (hrs > 0) parts.Add(hrs + " ч");
+                                ulong rerr = Convert.ToUInt64(o["ReadErrorsTotal"] ?? 0);
+                                ulong werr = Convert.ToUInt64(o["WriteErrorsTotal"] ?? 0);
+                                if (rerr + werr > 0) parts.Add("ошибок: " + (rerr + werr));
+                                if (parts.Count > 0) rel[did] = string.Join(", ", parts.ToArray());
+                            });
+                        }
+                        catch { }
+                        WmiEach(st, "SELECT DeviceId,FriendlyName,MediaType,HealthStatus,Size FROM MSFT_PhysicalDisk", delegate(ManagementObject o)
+                        {
+                            gotStorage = true;
+                            string did = Convert.ToString(o["DeviceId"]) ?? "";
+                            string name = (Convert.ToString(o["FriendlyName"]) ?? "").Trim();
+                            string mt = MediaTypeName(Convert.ToInt32(o["MediaType"] ?? 0));
+                            int hs = Convert.ToInt32(o["HealthStatus"] ?? 5);
+                            string val = Gb(Convert.ToDouble(o["Size"] ?? 0)) + (mt.Length > 0 ? "  " + mt : "");
+                            string extra;
+                            if (rel.TryGetValue(did, out extra) && extra.Length > 0) val += "  (" + extra + ")";
+                            Color hc = hs == 0 ? CGood : (hs == 1 ? CWarn : (hs == 2 ? CBad : CDim));
+                            add(name.Length > 0 ? name : ("Диск #" + did), val, DiskHealthWord(hs), hc);
+                        });
+                    }
+                    catch { }
+                    if (!gotStorage)
+                    {
+                        WmiEach(sc, "SELECT Model,Status,Size,InterfaceType FROM Win32_DiskDrive", delegate(ManagementObject o)
+                        {
+                            string st = Convert.ToString(o["Status"]);
+                            bool ok = string.Equals(st, "OK", StringComparison.OrdinalIgnoreCase);
+                            add(Convert.ToString(o["Model"]).Trim(), Gb(Convert.ToDouble(o["Size"] ?? 0)) + "  " + Convert.ToString(o["InterfaceType"]), ok ? "OK" : st, ok ? (object)CGood : CBad);
+                        });
+                    }
                     try
                     {
                         bool any = false, fail = false;
@@ -716,19 +759,54 @@ partial class MainForm
                         else add("SMART: прогноз отказа", "нет данных", "", CDim);
                     }
                     catch { add("SMART: прогноз отказа", "нет данных", "", CDim); }
-                    add("ТЕМПЕРАТУРА", "", "", CAccent);
-                    try
+                    add("ТЕМПЕРАТУРА ЦП И ДАТЧИКИ", "", "", CAccent);
+                    bool anyTemp = false;
+                    foreach (var hwmNs in new string[] { @"root\LibreHardwareMonitor", @"root\OpenHardwareMonitor" })
                     {
-                        bool any = false;
-                        WmiEach(Scope(pc, @"root\wmi"), "SELECT CurrentTemperature,InstanceName FROM MSAcpi_ThermalZoneTemperature", delegate(ManagementObject o)
+                        if (anyTemp) break;
+                        try
                         {
-                            any = true;
-                            double t = Convert.ToDouble(o["CurrentTemperature"]) / 10.0 - 273.15;
-                            add("Тепловая зона", t.ToString("0") + " °C", t >= 85 ? "Перегрев" : (t >= 70 ? "Высокая" : "Норма"), t >= 85 ? CBad : (t >= 70 ? CWarn : CGood));
-                        });
-                        if (!any) add("Тепловая зона", "датчик не отдаёт данные", "", CDim);
+                            var hsc = Scope(pc, hwmNs);
+                            hsc.Connect();
+                            WmiEach(hsc, "SELECT Name,Value FROM Sensor WHERE SensorType='Temperature'", delegate(ManagementObject o)
+                            {
+                                double t = Convert.ToDouble(o["Value"] ?? 0);
+                                if (t <= 5 || t >= 130) return;
+                                anyTemp = true;
+                                add(Convert.ToString(o["Name"]), t.ToString("0.0") + " °C", t >= 85 ? "Перегрев" : (t >= 70 ? "Высокая" : "Норма"), TempColor(t));
+                            });
+                        }
+                        catch { }
                     }
-                    catch { add("Тепловая зона", "датчик не отдаёт данные", "", CDim); }
+                    if (!anyTemp)
+                    {
+                        try
+                        {
+                            WmiEach(Scope(pc, @"root\wmi"), "SELECT CurrentTemperature,InstanceName FROM MSAcpi_ThermalZoneTemperature", delegate(ManagementObject o)
+                            {
+                                double t = Convert.ToDouble(o["CurrentTemperature"] ?? 0) / 10.0 - 273.15;
+                                if (t <= 5 || t >= 130) return;
+                                anyTemp = true;
+                                add("Тепловая зона (ACPI)", t.ToString("0") + " °C", t >= 85 ? "Перегрев" : (t >= 70 ? "Высокая" : "Норма"), TempColor(t));
+                            });
+                        }
+                        catch { }
+                    }
+                    if (!anyTemp)
+                    {
+                        try
+                        {
+                            WmiEach(sc, "SELECT Name,Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation", delegate(ManagementObject o)
+                            {
+                                double t = Convert.ToDouble(o["Temperature"] ?? 0) - 273.15;
+                                if (t <= 5 || t >= 130) return;
+                                anyTemp = true;
+                                add("Тепловая зона (" + Convert.ToString(o["Name"]) + ")", t.ToString("0") + " °C", t >= 85 ? "Перегрев" : (t >= 70 ? "Высокая" : "Норма"), TempColor(t));
+                            });
+                        }
+                        catch { }
+                    }
+                    if (!anyTemp) add("Температура ЦП", "BIOS/ACPI не отдаёт датчик (на десктопах требуется LibreHardwareMonitor)", "", CDim);
                 }
                 catch (Exception ex) { err = ShortErr(ex); }
                 try

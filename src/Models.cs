@@ -46,7 +46,12 @@ class Info
     public int Build;
     public DateTime? Boot;
     public int Cpu = -1;
+    public double? CpuTemp;
+    public string CpuTempSource;
     public double RamTotalMb, RamFreeMb, DiskTotalGb, DiskFreeGb;
+    public string DiskHealth;
+    public int DiskHealthSev = -1; // -1 неизвестно, 0 OK, 1 предупреждение, 2 ошибка
+    public int? MaxDiskTemp;
     public int? Shadow;
 }
 

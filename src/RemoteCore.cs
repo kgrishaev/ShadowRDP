@@ -505,6 +505,21 @@ partial class MainForm
             }
             catch { }
             try { i.Shadow = GetDword(pc, PolKey, "Shadow"); } catch { }
+            try
+            {
+                string tSrc;
+                i.CpuTemp = ReadCpuTemp(pc, scope, out tSrc);
+                i.CpuTempSource = tSrc;
+            }
+            catch { }
+            try
+            {
+                int sev; int? maxDT;
+                i.DiskHealth = ReadDiskHealthSummary(pc, scope, out sev, out maxDT);
+                i.DiskHealthSev = sev;
+                i.MaxDiskTemp = maxDT;
+            }
+            catch { }
         }
         catch (Exception ex) { i.WmiError = ShortErr(ex); }
 
@@ -522,6 +537,159 @@ partial class MainForm
     }
 
     static Info Gather(string pc) { return Gather(pc, false); }
+
+    // ---------- температура ЦП и состояние дисков (мульти-источники WMI) ----------
+    static Color TempColor(double t) { return t >= 85 ? CBad : (t >= 70 ? CWarn : CGood); }
+
+    static string MediaTypeName(int mt)
+    {
+        switch (mt)
+        {
+            case 3: return "HDD";
+            case 4: return "SSD";
+            case 5: return "SCM";
+            default: return "";
+        }
+    }
+
+    static string DiskHealthWord(int hs)
+    {
+        switch (hs)
+        {
+            case 0: return "Здоров";
+            case 1: return "Предупреждение";
+            case 2: return "Неисправен";
+            default: return "Неизвестно";
+        }
+    }
+
+    static double? ReadHwMonitorCpuTemp(string pc, string ns)
+    {
+        double? best = null, fallback = null;
+        try
+        {
+            var sc = Scope(pc, ns);
+            sc.Connect();
+            WmiEach(sc, "SELECT Name,Value FROM Sensor WHERE SensorType='Temperature'", delegate(ManagementObject o)
+            {
+                string nm = Convert.ToString(o["Name"]) ?? "";
+                double v = Convert.ToDouble(o["Value"] ?? 0);
+                if (v <= 5 || v >= 130) return;
+                string l = nm.ToLowerInvariant();
+                if (l.Contains("package") || l.Contains("tctl") || l.Contains("tdie") || l.Contains("cpu"))
+                {
+                    if (!best.HasValue || v > best.Value) best = v;
+                }
+                else if (l.Contains("core"))
+                {
+                    if (!fallback.HasValue || v > fallback.Value) fallback = v;
+                }
+            });
+        }
+        catch { }
+        return best ?? fallback;
+    }
+
+    static double? ReadCpuTemp(string pc, ManagementScope cimv2, out string source)
+    {
+        source = null;
+        double? t = ReadHwMonitorCpuTemp(pc, @"root\LibreHardwareMonitor");
+        if (t.HasValue) { source = "LibreHardwareMonitor"; return t; }
+        t = ReadHwMonitorCpuTemp(pc, @"root\OpenHardwareMonitor");
+        if (t.HasValue) { source = "OpenHardwareMonitor"; return t; }
+
+        try
+        {
+            double maxT = -1;
+            WmiEach(Scope(pc, @"root\wmi"), "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature", delegate(ManagementObject o)
+            {
+                double v = Convert.ToDouble(o["CurrentTemperature"] ?? 0) / 10.0 - 273.15;
+                if (v > 5 && v < 130 && v > maxT) maxT = v;
+            });
+            if (maxT > 0) { source = "ACPI"; return maxT; }
+        }
+        catch { }
+
+        try
+        {
+            double maxT = -1;
+            WmiEach(cimv2, "SELECT Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation", delegate(ManagementObject o)
+            {
+                double v = Convert.ToDouble(o["Temperature"] ?? 0) - 273.15;
+                if (v > 5 && v < 130 && v > maxT) maxT = v;
+            });
+            if (maxT > 0) { source = "ThermalZone"; return maxT; }
+        }
+        catch { }
+        return null;
+    }
+
+    static string ReadDiskHealthSummary(string pc, ManagementScope cimv2, out int sev, out int? maxDiskTemp)
+    {
+        sev = -1;
+        maxDiskTemp = null;
+        int total = 0, warn = 0, bad = 0;
+
+        // 1. Современный Storage WMI (Windows 8/10/11)
+        try
+        {
+            var st = Scope(pc, @"root\Microsoft\Windows\Storage");
+            st.Connect();
+            WmiEach(st, "SELECT HealthStatus FROM MSFT_PhysicalDisk", delegate(ManagementObject o)
+            {
+                total++;
+                int hs = Convert.ToInt32(o["HealthStatus"] ?? 5);
+                if (hs == 2) bad++;
+                else if (hs == 1) warn++;
+            });
+            try
+            {
+                int mx = -1;
+                WmiEach(st, "SELECT Temperature,Wear FROM MSFT_StorageReliabilityCounter", delegate(ManagementObject o)
+                {
+                    int dt = Convert.ToInt32(o["Temperature"] ?? 0);
+                    if (dt > 5 && dt < 110 && dt > mx) mx = dt;
+                    int wear = Convert.ToInt32(o["Wear"] ?? 0);
+                    if (wear >= 90) warn++;
+                });
+                if (mx > 0) maxDiskTemp = mx;
+            }
+            catch { }
+        }
+        catch { }
+
+        // 2. Fallback на Win32_DiskDrive (Windows 7 и др.)
+        if (total == 0)
+        {
+            try
+            {
+                WmiEach(cimv2, "SELECT Status FROM Win32_DiskDrive", delegate(ManagementObject o)
+                {
+                    total++;
+                    string s = Convert.ToString(o["Status"]) ?? "";
+                    if (!string.Equals(s, "OK", StringComparison.OrdinalIgnoreCase)) bad++;
+                });
+            }
+            catch { }
+        }
+
+        // 3. Проверка SMART PredictFailure
+        try
+        {
+            WmiEach(Scope(pc, @"root\wmi"), "SELECT PredictFailure FROM MSStorageDriver_FailureStatus", delegate(ManagementObject o)
+            {
+                if (Convert.ToBoolean(o["PredictFailure"])) bad++;
+            });
+        }
+        catch { }
+
+        if (total == 0) return null;
+        string tempPart = maxDiskTemp.HasValue ? ", до " + maxDiskTemp.Value + " °C" : "";
+        if (bad > 0) { sev = 2; return "ОШИБКА / SMART (" + bad + " из " + total + tempPart + ")"; }
+        if (warn > 0) { sev = 1; return "Предупреждение (" + warn + " из " + total + tempPart + ")"; }
+        sev = 0;
+        return "OK (" + total + " шт." + tempPart + ")";
+    }
 
     // ---------- безопасный запуск внешних утилит (без deadlock, с таймаутом) ----------
     static int RunEx(string exe, string args, out string output, int timeoutMs)
