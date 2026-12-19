@@ -1080,7 +1080,7 @@ partial class MainForm
                 var rows = new List<string[]>(); string e = null;
                 string outp;
                 int code = RunEx("wevtutil.exe", "qe Microsoft-Windows-TerminalServices-LocalSessionManager/Operational" + (IsLocalPc(pc) ? "" : " /r:" + pc) +
-                    " /c:400 /rd:true /f:xml \"/q:*[System[(EventID=21 or EventID=23 or EventID=24 or EventID=25)]]\"", out outp, 45000, System.Text.Encoding.UTF8);
+                    " /c:400 /rd:true /f:xml \"/q:*[System[(EventID=21 or EventID=23 or EventID=24 or EventID=25)]]\"", out outp, 45000, System.Text.Encoding.Default);
                 if (outp.IndexOf("<Event", StringComparison.Ordinal) < 0)
                     e = outp.Trim().Length > 0 ? outp.Trim().Replace("\r", " ").Replace("\n", " ") : (code == 0 ? "Событий RDP-входов не найдено" : "wevtutil вернул код " + code);
                 else

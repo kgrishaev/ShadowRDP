@@ -337,7 +337,7 @@ partial class MainForm
 
                 string outp;
                 int code = RunEx("wevtutil.exe", "qe System" + (IsLocalPc(pc) ? "" : " /r:" + pc) +
-                    " /c:60 /rd:true /f:xml \"/q:*[System[(EventID=41 or EventID=1001 or EventID=6008 or EventID=1074)]]\"", out outp, 45000, Encoding.UTF8);
+                    " /c:60 /rd:true /f:xml \"/q:*[System[(EventID=41 or EventID=1001 or EventID=6008 or EventID=1074)]]\"", out outp, 45000, Encoding.Default);
                 if (outp.IndexOf("<Event", StringComparison.Ordinal) >= 0)
                 {
                     try
