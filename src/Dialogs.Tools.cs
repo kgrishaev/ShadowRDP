@@ -1,0 +1,755 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Management;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+
+// Кастомная панель с плавным мини-графиком пинга (без мерцания)
+class PingChartPanel : Panel
+{
+    public readonly List<int> Samples = new List<int>(); // >=0 мс, -1 = потеря пакета
+    public int MaxSamples = 60;
+
+    public PingChartPanel()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = MainForm.CPanel;
+    }
+
+    public void AddSample(int ms)
+    {
+        Samples.Add(ms);
+        while (Samples.Count > MaxSamples) Samples.RemoveAt(0);
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var bg = new SolidBrush(MainForm.CPanel)) g.FillRectangle(bg, ClientRectangle);
+
+        int padL = 44, padR = 12, padT = 14, padB = 22;
+        int w = Width - padL - padR, h = Height - padT - padB;
+        if (w <= 20 || h <= 20) return;
+
+        int maxMs = 20;
+        foreach (int s in Samples) if (s > maxMs) maxMs = s;
+        // Округляем верхнюю границу шкалы до красивого значения
+        if (maxMs <= 20) maxMs = 20;
+        else if (maxMs <= 50) maxMs = 50;
+        else if (maxMs <= 100) maxMs = 100;
+        else if (maxMs <= 200) maxMs = 200;
+        else if (maxMs <= 500) maxMs = 500;
+        else maxMs = ((maxMs + 99) / 100) * 100;
+
+        // Горизонтальная сетка
+        using (var gridPen = new Pen(MainForm.CRowLine, 1f))
+        using (var font = new Font("Segoe UI", 8f))
+        {
+            for (int i = 0; i <= 4; i++)
+            {
+                int y = padT + h - (int)(h * i / 4.0);
+                g.DrawLine(gridPen, padL, y, padL + w, y);
+                int val = (int)(maxMs * i / 4.0);
+                TextRenderer.DrawText(g, val + " мс", font, new Rectangle(0, y - 8, padL - 4, 16), MainForm.CDim,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            }
+        }
+
+        if (Samples.Count == 0)
+        {
+            using (var font = new Font("Segoe UI", 9.5f))
+                TextRenderer.DrawText(g, "Ожидание первых пакетов...", font, new Rectangle(padL, padT, w, h), MainForm.CDim,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            return;
+        }
+
+        float step = (float)w / MaxSamples;
+        float barW = Math.Max(3f, step - 2f);
+        int startIdx = MaxSamples - Samples.Count;
+        for (int i = 0; i < Samples.Count; i++)
+        {
+            int s = Samples[i];
+            float x = padL + (startIdx + i) * step;
+            if (s < 0)
+            {
+                // Потеря пакета — красная полоса во всю высоту (полупрозрачная)
+                using (var br = new SolidBrush(Color.FromArgb(110, MainForm.CBad)))
+                    g.FillRectangle(br, x, padT, barW, h);
+                using (var br = new SolidBrush(MainForm.CBad))
+                    g.FillRectangle(br, x, padT + h - 4, barW, 4);
+            }
+            else
+            {
+                float bh = Math.Max(3f, (float)s / maxMs * h);
+                Color c = s >= 150 ? MainForm.CBad : (s >= 50 ? MainForm.CWarn : MainForm.CGood);
+                using (var br = new SolidBrush(c))
+                    g.FillRectangle(br, x, padT + h - bh, barW, bh);
+            }
+        }
+    }
+}
+
+partial class MainForm
+{
+    // ---------- 1. Тихая удалённая установка MSI / EXE ----------
+    static string InstallRemotePackage(string pc, string localFile, string extraArgs, bool isMsi, Func<bool> shouldStop, Action<string> progress)
+    {
+        string fname = Path.GetFileName(localFile);
+        string sub = "srdp_inst_" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        string localDir = @"C:\Windows\Temp\" + sub;
+        string localPkg = localDir + "\\" + fname;
+        string uncDir = Unc(pc, localDir);
+        string uncPkg = Path.Combine(uncDir, fname);
+        try
+        {
+            progress("подключение...");
+            string cerr = EnsureConn(pc);
+            if (cerr.Length > 0) return cerr;
+
+            progress("копирование...");
+            Directory.CreateDirectory(uncDir);
+            CopyWithProgress(localFile, uncPkg, delegate(string t) { progress("копирование " + t); });
+            if (shouldStop()) return "отменено";
+
+            string cmd;
+            string argStr = (extraArgs ?? "").Trim();
+            if (isMsi)
+                cmd = "msiexec.exe /i \"" + localPkg + "\"" + (argStr.Length > 0 ? " " + argStr : " /qn /norestart");
+            else
+                cmd = "\"" + localPkg + "\"" + (argStr.Length > 0 ? " " + argStr : "");
+
+            progress("запуск установки...");
+            uint pid = 0;
+            var sc = Scope(pc, @"root\cimv2");
+            sc.Connect();
+            using (var mc = new ManagementClass(sc, new ManagementPath("Win32_Process"), null))
+            using (var p = mc.GetMethodParameters("Create"))
+            {
+                p["CommandLine"] = cmd;
+                using (var r = mc.InvokeMethod("Create", p, null))
+                {
+                    uint rv = Convert.ToUInt32(r["ReturnValue"]);
+                    if (rv != 0) return "Win32_Process.Create вернул код " + rv;
+                    pid = Convert.ToUInt32(r["ProcessId"] ?? 0);
+                }
+            }
+
+            progress("установка (PID " + pid + ")...");
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            const int maxWaitMs = 10 * 60 * 1000; // до 10 минут
+            while (pid != 0 && sw.ElapsedMilliseconds < maxWaitMs)
+            {
+                if (shouldStop()) return "ожидание прервано (процесс PID " + pid + " ещё работает)";
+                bool alive = false;
+                WmiEach(sc, "SELECT ProcessId FROM Win32_Process WHERE ProcessId=" + pid, delegate(ManagementObject o) { alive = true; return false; });
+                if (!alive) break;
+                Thread.Sleep(1500);
+            }
+            if (sw.ElapsedMilliseconds >= maxWaitMs)
+                return "превышен таймаут 10 мин (PID " + pid + " ещё работает)";
+            return "";
+        }
+        catch (Exception ex) { return ShortErr(ex); }
+        finally
+        {
+            try { if (Directory.Exists(uncDir)) Directory.Delete(uncDir, true); } catch { }
+        }
+    }
+
+    void ShowRemoteInstall()
+    {
+        string curPc = txtPc.Text.Trim();
+        var f = MakeDlg("Удалённая установка ПО (.msi / .exe)", 820, 560, 680, 440);
+
+        var lFile = new Label { Text = "Файл установщика (.msi или .exe)", ForeColor = CDim, AutoSize = true, Location = new Point(16, 12), Font = fSmall };
+        var txtFile = new TextBox { Location = new Point(16, 32), Size = new Size(666, 28), BackColor = CField, ForeColor = CFg, BorderStyle = BorderStyle.FixedSingle, Font = fSearch, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        SetPlaceholder(txtFile, "Выберите локальный .msi или .exe файл...");
+        var btnBrowse = MakeButton("Обзор...", CTool, CFg);
+        btnBrowse.Location = new Point(690, 30); btnBrowse.Size = new Size(114, 32); btnBrowse.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+        var lArgs = new Label { Text = "Аргументы тихой установки", ForeColor = CDim, AutoSize = true, Location = new Point(16, 70), Font = fSmall };
+        var txtArgs = new TextBox { Location = new Point(16, 90), Size = new Size(440, 28), BackColor = CField, ForeColor = CFg, BorderStyle = BorderStyle.FixedSingle, Font = fMono, Text = "/qn /norestart" };
+
+        var lTarget = new Label { Text = "Куда установить", ForeColor = CDim, AutoSize = true, Location = new Point(474, 70), Font = fSmall };
+        var cbTarget = new ComboBox { Location = new Point(474, 90), Size = new Size(330, 28), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = CField, ForeColor = CFg, FlatStyle = FlatStyle.Flat, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        if (curPc.Length > 0) cbTarget.Items.Add("Текущий ПК: " + curPc);
+        foreach (var g in GroupNames()) cbTarget.Items.Add("Группа: " + g);
+        if (cbTarget.Items.Count > 0) cbTarget.SelectedIndex = 0;
+
+        var lv = MakeListView();
+        var lvCard = WrapList(lv, new Point(16, 132), new Size(788, 336), AnchorAll);
+        lv.Columns.Add("ПК", 180); lv.Columns.Add("Статус", 160); lv.Columns.Add("Подробности", 420);
+
+        var btnGo = MakeButton("Установить", CGoodBtn, Color.White);
+        btnGo.Location = new Point(16, 480); btnGo.Size = new Size(156, 36); btnGo.Anchor = AnchorBL;
+        var btnStop = MakeButton("Остановить ожидание", CBad, Color.White);
+        btnStop.Location = new Point(180, 480); btnStop.Size = new Size(184, 36); btnStop.Anchor = AnchorBL;
+        btnStop.Enabled = false;
+        var lbl = MakeStatusLabel(new Point(16, 526), 788);
+        lbl.Text = "Файл копируется в C:\\Windows\\Temp на целевой ПК, запускается и удаляется после завершения.";
+        f.Controls.AddRange(new Control[] { lFile, txtFile, btnBrowse, lArgs, txtArgs, lTarget, cbTarget, lvCard, btnGo, btnStop, lbl });
+
+        btnBrowse.Click += delegate
+        {
+            using (var d = new OpenFileDialog { Title = "Выберите установщик", Filter = "Установщики (*.msi;*.exe)|*.msi;*.exe|Все файлы|*.*" })
+            {
+                if (d.ShowDialog(f) != DialogResult.OK) return;
+                txtFile.Text = d.FileName;
+                bool msi = d.FileName.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
+                txtArgs.Text = msi ? "/qn /norestart" : "/S";
+            }
+        };
+
+        bool stop = false;
+        f.FormClosing += delegate { stop = true; };
+        btnStop.Click += delegate { stop = true; btnStop.Enabled = false; lbl.Text = "Останавливаю ожидание ..."; lbl.ForeColor = CWarn; };
+
+        btnGo.Click += delegate
+        {
+            string file = txtFile.Text.Trim();
+            if (!File.Exists(file)) { lbl.Text = "Укажите существующий файл установщика"; lbl.ForeColor = CBad; return; }
+            if (cbTarget.SelectedItem == null) { lbl.Text = "Выберите ПК (в главном окне) или группу"; lbl.ForeColor = CWarn; return; }
+
+            string sel = cbTarget.SelectedItem.ToString();
+            var targets = new List<string>();
+            if (sel.StartsWith("Текущий ПК: "))
+            {
+                string pc = sel.Substring("Текущий ПК: ".Length).Trim();
+                if (!IsValidHost(pc)) { lbl.Text = "Некорректное имя ПК"; lbl.ForeColor = CBad; return; }
+                targets.Add(pc);
+            }
+            else if (sel.StartsWith("Группа: "))
+            {
+                string grp = sel.Substring("Группа: ".Length);
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in pcs) if (p.Group == grp && seen.Add(p.Name)) targets.Add(p.Name);
+            }
+            if (targets.Count == 0) { lbl.Text = "Нет целевых ПК"; lbl.ForeColor = CWarn; return; }
+
+            bool isMsi = file.EndsWith(".msi", StringComparison.OrdinalIgnoreCase);
+            string args = txtArgs.Text.Trim();
+            if (MessageBox.Show(f, "Установить «" + Path.GetFileName(file) + "» на " + (targets.Count == 1 ? targets[0] : (targets.Count + " ПК (" + sel + ")")) + "?\nАргументы: " + (args.Length > 0 ? args : "(без аргументов)"),
+                "Подтверждение установки", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+            stop = false;
+            btnGo.Enabled = false; btnStop.Enabled = true; btnBrowse.Enabled = false;
+            var rows = new Dictionary<string, ListViewItem>(StringComparer.OrdinalIgnoreCase);
+            lv.BeginUpdate(); lv.Items.Clear();
+            foreach (var nm in targets)
+            {
+                var it = new ListViewItem(nm); it.SubItems.Add("в очереди"); it.SubItems.Add("");
+                lv.Items.Add(it); rows[nm] = it;
+            }
+            lv.EndUpdate();
+
+            int done = 0, okCnt = 0, badCnt = 0;
+            object sync = new object();
+            lbl.Text = "Установка: 0 из " + targets.Count + " ..."; lbl.ForeColor = CDim;
+
+            RunLimited(targets, 4, delegate { return stop; }, delegate(string nm)
+            {
+                Action<string> prog = delegate(string stText)
+                {
+                    try
+                    {
+                        if (!f.IsDisposed && f.IsHandleCreated)
+                            f.BeginInvoke(new Action(delegate { rows[nm].SubItems[1].Text = stText; }));
+                    }
+                    catch { }
+                };
+                string err = InstallRemotePackage(nm, file, args, isMsi, delegate { return stop; }, prog);
+                int cD, cOk, cBad;
+                lock (sync) { done++; if (err.Length == 0) okCnt++; else badCnt++; cD = done; cOk = okCnt; cBad = badCnt; }
+                try
+                {
+                    if (!f.IsDisposed && f.IsHandleCreated)
+                        f.BeginInvoke(new Action(delegate
+                        {
+                            var it = rows[nm];
+                            it.SubItems[1].Text = err.Length == 0 ? "Установлено" : "Ошибка";
+                            it.SubItems[2].Text = err.Length == 0 ? Path.GetFileName(file) : err;
+                            it.Tag = err.Length == 0 ? (object)CGood : CBad;
+                            lv.Invalidate(it.Bounds);
+                            lbl.Text = "Готово: " + cD + " из " + targets.Count + "   ·   успешно: " + cOk + "   ошибок: " + cBad;
+                            lbl.ForeColor = cBad > 0 ? CWarn : CGood;
+                            Log("remote-install", nm, Path.GetFileName(file) + (err.Length > 0 ? " ERR " + err : " ok"));
+                        }));
+                }
+                catch { }
+            }, delegate
+            {
+                try
+                {
+                    if (!f.IsDisposed && f.IsHandleCreated)
+                        f.BeginInvoke(new Action(delegate { btnGo.Enabled = true; btnStop.Enabled = false; btnBrowse.Enabled = true; }));
+                }
+                catch { }
+            });
+        };
+
+        f.ShowDialog(this);
+        f.Dispose();
+    }
+
+    // ---------- 2. Диагностика сбоев и BSOD + Minidump ----------
+    void ShowBsod()
+    {
+        string pc = GetPc(); if (pc == null) return;
+        var f = MakeDlg("Сбои, BSOD и Minidump: " + pc, 900, 640, 720, 480);
+
+        var lblE = new Label { Text = "События сбоев и перезагрузок (Event ID 41, 1001, 6008, 1074 — последние 60)", ForeColor = CDim, AutoSize = true, Location = new Point(16, 12), Font = fSmall };
+        var lvE = MakeListView();
+        var cardE = WrapList(lvE, new Point(16, 32), new Size(868, 250), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
+        lvE.Columns.Add("Время", 150); lvE.Columns.Add("ID", 55); lvE.Columns.Add("Тип события", 220); lvE.Columns.Add("Источник", 150); lvE.Columns.Add("Описание", 270);
+
+        var detCard = new CardPanel { Location = new Point(16, 290), Size = new Size(868, 92), Padding = new Padding(8), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        var detail = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = CPanel, ForeColor = CFg, BorderStyle = BorderStyle.None, Font = fSmall };
+        detCard.Controls.Add(detail);
+        lvE.SelectedIndexChanged += delegate { detail.Text = lvE.SelectedItems.Count > 0 ? lvE.SelectedItems[0].Name : ""; };
+
+        var lblD = new Label { Text = "Дампы памяти (C:\\Windows\\Minidump)", ForeColor = CDim, AutoSize = true, Location = new Point(16, 392), Font = fSmall };
+        var lvD = MakeListView();
+        var cardD = WrapList(lvD, new Point(16, 412), new Size(868, 134), AnchorAll);
+        lvD.Columns.Add("Файл дампа", 320); lvD.Columns.Add("Дата создания", 180); lvD.Columns.Add("Размер", 120); lvD.Columns.Add("Путь", 240);
+
+        var btnRef = MakeButton("Обновить", CTool, CFg);
+        btnRef.Location = new Point(16, 558); btnRef.Size = new Size(112, 36); btnRef.Anchor = AnchorBL;
+        var btnGrab = MakeButton("Забрать выбранный дамп...", CAccent, Color.White);
+        btnGrab.Location = new Point(136, 558); btnGrab.Size = new Size(216, 36); btnGrab.Anchor = AnchorBL;
+        var lbl = MakeStatusLabel(new Point(16, 604), 868);
+        f.Controls.AddRange(new Control[] { lblE, cardE, detCard, lblD, cardD, btnRef, btnGrab, lbl });
+
+        Action load = delegate
+        {
+            btnRef.Enabled = false; btnGrab.Enabled = false; lbl.Text = "Загружаю события и список Minidump ..."; lbl.ForeColor = CDim;
+            new Thread(delegate()
+            {
+                var evs = new List<string[]>(); // time, id, kind, source, shortMsg, fullMsg, sev(0/1/2)
+                var dumps = new List<string[]>(); // name, date, size, uncPath
+                string err = null, dumpErr = null;
+
+                string outp;
+                int code = RunEx("wevtutil.exe", "qe System" + (IsLocalPc(pc) ? "" : " /r:" + pc) +
+                    " /c:60 /rd:true /f:xml \"/q:*[System[(EventID=41 or EventID=1001 or EventID=6008 or EventID=1074)]]\"", out outp, 45000);
+                if (outp.IndexOf("<Event", StringComparison.Ordinal) >= 0)
+                {
+                    try
+                    {
+                        var doc = new System.Xml.XmlDocument();
+                        doc.LoadXml("<Events>" + outp + "</Events>");
+                        foreach (System.Xml.XmlNode ev in doc.SelectNodes("//*[local-name()='Event']"))
+                        {
+                            var idn = ev.SelectSingleNode(".//*[local-name()='EventID']");
+                            var tn = ev.SelectSingleNode(".//*[local-name()='TimeCreated']");
+                            var pn = ev.SelectSingleNode(".//*[local-name()='Provider']");
+                            string id = idn != null ? idn.InnerText : "";
+                            string src = (pn != null && pn.Attributes["Name"] != null) ? pn.Attributes["Name"].Value : "";
+                            string time = "";
+                            if (tn != null && tn.Attributes["SystemTime"] != null)
+                                time = DateTime.Parse(tn.Attributes["SystemTime"].Value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal).ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss");
+                            var dataParts = new List<string>();
+                            foreach (System.Xml.XmlNode dn in ev.SelectNodes(".//*[local-name()='EventData']/*[local-name()='Data']"))
+                            {
+                                string v = (dn.InnerText ?? "").Trim();
+                                if (v.Length == 0) continue;
+                                string an = dn.Attributes["Name"] != null ? dn.Attributes["Name"].Value : "";
+                                dataParts.Add(an.Length > 0 ? (an + "=" + v) : v);
+                            }
+                            string full = string.Join(" | ", dataParts.ToArray());
+                            string kind = id == "41" ? "Внезапная перезагрузка (Kernel-Power)"
+                                        : (id == "1001" ? "Синий экран / BugCheck (BSOD)"
+                                        : (id == "6008" ? "Неожиданное выключение" : "Перезагрузка / выключение (штатная)"));
+                            string sev = (id == "41" || id == "1001") ? "2" : (id == "6008" ? "1" : "0");
+                            string shortD = full.Length > 120 ? full.Substring(0, 120) + "..." : full;
+                            evs.Add(new string[] { time, id, kind, src, shortD, full, sev });
+                        }
+                    }
+                    catch (Exception ex) { err = "не удалось разобрать XML: " + ex.Message; }
+                }
+                else if (code != 0) err = outp.Trim().Replace("\r", " ").Replace("\n", " ");
+
+                try
+                {
+                    EnsureConn(pc);
+                    string ddir = Unc(pc, @"C:\Windows\Minidump");
+                    if (Directory.Exists(ddir))
+                    {
+                        var fis = new DirectoryInfo(ddir).GetFiles("*.dmp");
+                        Array.Sort(fis, delegate(FileInfo a, FileInfo b) { return b.LastWriteTime.CompareTo(a.LastWriteTime); });
+                        foreach (var fi in fis)
+                            dumps.Add(new string[] { fi.Name, fi.LastWriteTime.ToString("dd.MM.yyyy HH:mm:ss"), (fi.Length / 1024.0).ToString("0") + " КБ", fi.FullName });
+                    }
+                }
+                catch (Exception ex) { dumpErr = ShortErr(ex); }
+
+                try
+                {
+                    f.BeginInvoke(new Action(delegate
+                    {
+                        lvE.BeginUpdate(); lvE.Items.Clear();
+                        int crit = 0;
+                        foreach (var r in evs)
+                        {
+                            var it = new ListViewItem(r[0]);
+                            it.SubItems.Add(r[1]); it.SubItems.Add(r[2]); it.SubItems.Add(r[3]); it.SubItems.Add(r[4]);
+                            it.Name = r[5];
+                            if (r[6] == "2") { it.Tag = CBad; crit++; }
+                            else if (r[6] == "1") it.Tag = CWarn;
+                            else it.Tag = CDim;
+                            lvE.Items.Add(it);
+                        }
+                        lvE.EndUpdate();
+
+                        lvD.BeginUpdate(); lvD.Items.Clear();
+                        foreach (var d in dumps)
+                        {
+                            var it = new ListViewItem(d[0]);
+                            it.SubItems.Add(d[1]); it.SubItems.Add(d[2]); it.SubItems.Add(d[3]);
+                            it.Tag = CWarn;
+                            lvD.Items.Add(it);
+                        }
+                        lvD.EndUpdate();
+
+                        if (err != null) { lbl.Text = err; lbl.ForeColor = CBad; }
+                        else
+                        {
+                            lbl.Text = "Событий: " + evs.Count + " (критичных сбоев/BSOD: " + crit + ")   ·   дампов Minidump: " + dumps.Count + (dumpErr != null ? " (" + dumpErr + ")" : "");
+                            lbl.ForeColor = crit > 0 || dumps.Count > 0 ? CWarn : CGood;
+                        }
+                        btnRef.Enabled = true; btnGrab.Enabled = dumps.Count > 0;
+                    }));
+                }
+                catch { }
+            }) { IsBackground = true }.Start();
+        };
+
+        btnRef.Click += delegate { load(); };
+        btnGrab.Click += delegate
+        {
+            if (lvD.SelectedItems.Count == 0) { lbl.Text = "Выберите файл дампа в нижнем списке"; lbl.ForeColor = CWarn; return; }
+            string unc = lvD.SelectedItems[0].SubItems[3].Text, fname = lvD.SelectedItems[0].Text;
+            using (var d = new SaveFileDialog { Title = "Сохранить дамп", Filter = "Dump (*.dmp)|*.dmp", FileName = pc + "_" + fname })
+            {
+                if (d.ShowDialog(f) != DialogResult.OK) return;
+                string dst = d.FileName;
+                btnGrab.Enabled = false; lbl.Text = "Копирую дамп ..."; lbl.ForeColor = CDim;
+                new Thread(delegate()
+                {
+                    string err = "";
+                    try { EnsureConn(pc); CopyWithProgress(unc, dst, delegate(string t) { try { f.BeginInvoke(new Action(delegate { lbl.Text = t; })); } catch { } }); }
+                    catch (Exception ex) { err = ShortErr(ex); }
+                    try
+                    {
+                        f.BeginInvoke(new Action(delegate
+                        {
+                            Log("bsod-dump", pc, fname + (err.Length > 0 ? " ERR " + err : " -> " + Path.GetFileName(dst)));
+                            lbl.Text = err.Length > 0 ? "Ошибка копирования: " + err : "Дамп сохранён: " + dst;
+                            lbl.ForeColor = err.Length > 0 ? CBad : CGood;
+                            btnGrab.Enabled = true;
+                        }));
+                    }
+                    catch { }
+                }) { IsBackground = true }.Start();
+            }
+        };
+
+        f.Shown += delegate { load(); };
+        f.ShowDialog(this);
+        f.Dispose();
+    }
+
+    // ---------- 3. Живой пинг с мини-графиком ----------
+    void ShowLivePing()
+    {
+        string pc = GetPc(); if (pc == null) return;
+        var f = MakeDlg("Живой пинг: " + pc, 680, 420, 560, 340);
+
+        var lblTop = new Label { Text = "● Подключение к " + pc + " ...", ForeColor = CDim, Font = new Font("Segoe UI Semibold", 11f), AutoSize = false, Size = new Size(460, 26), Location = new Point(16, 14), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        var cbInt = new ComboBox { Location = new Point(554, 14), Size = new Size(110, 26), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = CField, ForeColor = CFg, FlatStyle = FlatStyle.Flat, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        cbInt.Items.AddRange(new object[] { "1 сек", "2 сек", "5 сек" });
+        cbInt.SelectedIndex = 0;
+
+        var chartCard = new CardPanel { Location = new Point(16, 50), Size = new Size(648, 224), Padding = new Padding(4), Anchor = AnchorAll };
+        var chart = new PingChartPanel { Dock = DockStyle.Fill };
+        chartCard.Controls.Add(chart);
+
+        var statsCard = new CardPanel { Location = new Point(16, 284), Size = new Size(648, 46), Padding = new Padding(12, 8, 12, 8), Anchor = AnchorBL | AnchorStyles.Right };
+        var lblStats = new Label { Dock = DockStyle.Fill, Text = "Отправлено: 0   ·   Потери: 0%   ·   Мин / Сред / Макс: —", ForeColor = CFg, Font = fSmall, TextAlign = ContentAlignment.MiddleLeft, BackColor = CPanel };
+        statsCard.Controls.Add(lblStats);
+
+        var btnPause = MakeButton("Пауза", CTool, CFg);
+        btnPause.Location = new Point(16, 344); btnPause.Size = new Size(104, 34); btnPause.Anchor = AnchorBL;
+        var btnClear = MakeButton("Сброс", CTool, CFg);
+        btnClear.Location = new Point(128, 344); btnClear.Size = new Size(92, 34); btnClear.Anchor = AnchorBL;
+        var chkNotify = MakeCheck("Уведомлять в трее при смене статуса (упал / поднялся)", true);
+        chkNotify.Location = new Point(236, 352); chkNotify.Anchor = AnchorBL;
+        f.Controls.AddRange(new Control[] { lblTop, cbInt, chartCard, statsCard, btnPause, btnClear, chkNotify });
+
+        int sent = 0, recv = 0, minMs = int.MaxValue, maxMs = 0;
+        long sumMs = 0;
+        bool? lastUp = null;
+        bool paused = false, busy = false, closed = false;
+
+        var tmr = new System.Windows.Forms.Timer { Interval = 1000 };
+        cbInt.SelectedIndexChanged += delegate { tmr.Interval = cbInt.SelectedIndex == 0 ? 1000 : (cbInt.SelectedIndex == 1 ? 2000 : 5000); };
+        btnPause.Click += delegate { paused = !paused; btnPause.Text = paused ? "Продолжить" : "Пауза"; };
+        btnClear.Click += delegate
+        {
+            sent = 0; recv = 0; minMs = int.MaxValue; maxMs = 0; sumMs = 0; lastUp = null;
+            chart.Samples.Clear(); chart.Invalidate();
+            lblStats.Text = "Отправлено: 0   ·   Потери: 0%   ·   Мин / Сред / Макс: —";
+        };
+
+        Action tick = delegate
+        {
+            if (paused || busy || closed) return;
+            busy = true;
+            new Thread(delegate()
+            {
+                string ip, pinfo;
+                bool up = false;
+                int ms = -1;
+                try
+                {
+                    using (var p = new System.Net.NetworkInformation.Ping())
+                    {
+                        var r = p.Send(pc, 900);
+                        if (r.Status == System.Net.NetworkInformation.IPStatus.Success)
+                        {
+                            up = true; ms = (int)r.RoundtripTime; ip = r.Address.ToString(); pinfo = ms + " мс";
+                        }
+                        else { ip = null; pinfo = r.Status.ToString(); }
+                    }
+                }
+                catch (Exception ex) { ip = null; pinfo = ex.InnerException != null ? ex.InnerException.Message : ex.Message; }
+
+                try
+                {
+                    if (!closed && f.IsHandleCreated)
+                        f.BeginInvoke(new Action(delegate
+                        {
+                            busy = false;
+                            if (closed) return;
+                            sent++;
+                            if (up)
+                            {
+                                recv++;
+                                if (ms < minMs) minMs = ms;
+                                if (ms > maxMs) maxMs = ms;
+                                sumMs += ms;
+                            }
+                            chart.AddSample(ms);
+                            lblTop.Text = up ? ("● " + pc + " (" + ip + ") — " + ms + " мс") : ("✗ " + pc + " — нет ответа (" + pinfo + ")");
+                            lblTop.ForeColor = up ? (ms >= 150 ? CWarn : CGood) : CBad;
+
+                            double loss = sent > 0 ? (sent - recv) * 100.0 / sent : 0;
+                            string mmm = recv > 0 ? (minMs + " / " + (sumMs / recv) + " / " + maxMs + " мс") : "—";
+                            lblStats.Text = "Отправлено: " + sent + "   ·   Получено: " + recv + "   ·   Потери: " + loss.ToString("0.0") + "%   ·   Мин/Сред/Макс: " + mmm;
+
+                            if (chkNotify.Checked && lastUp.HasValue && lastUp.Value != up && ni != null)
+                            {
+                                ni.ShowBalloonTip(6000, "Живой пинг: " + pc,
+                                    up ? (pc + " снова в сети (" + ip + ", " + ms + " мс)") : (pc + " перестал отвечать на пинг"),
+                                    up ? ToolTipIcon.Info : ToolTipIcon.Warning);
+                            }
+                            lastUp = up;
+                        }));
+                    else busy = false;
+                }
+                catch { busy = false; }
+            }) { IsBackground = true }.Start();
+        };
+
+        tmr.Tick += delegate { tick(); };
+        f.Shown += delegate { tmr.Start(); tick(); };
+        f.FormClosed += delegate { closed = true; tmr.Stop(); tmr.Dispose(); };
+        f.ShowDialog(this);
+        f.Dispose();
+    }
+
+    // ---------- 4. Обзор безопасности (BitLocker + Defender/AV + Брандмауэр + USB/сетевые диски) ----------
+    void ShowSecurity()
+    {
+        string pc = GetPc(); if (pc == null) return;
+        var f = MakeDlg("Безопасность и устройства: " + pc, 800, 590, 620, 420);
+        var lv = MakeListView();
+        var lvCard = WrapList(lv, new Point(16, 16), new Size(768, 502), AnchorAll);
+        lv.Columns.Add("Компонент", 250); lv.Columns.Add("Подробности", 370); lv.Columns.Add("Состояние", 130);
+        var btnRef = MakeButton("Обновить", CTool, CFg);
+        btnRef.Location = new Point(16, 530); btnRef.Size = new Size(112, 36); btnRef.Anchor = AnchorBL;
+        var lbl = MakeStatusLabel(new Point(140, 536), 640);
+        f.Controls.AddRange(new Control[] { lvCard, btnRef, lbl });
+
+        Action load = delegate
+        {
+            btnRef.Enabled = false; lbl.Text = "Собираю данные безопасности ..."; lbl.ForeColor = CDim;
+            new Thread(delegate()
+            {
+                var items = new List<ListViewItem>();
+                string err = null;
+                Action<string, string, string, object> add = delegate(string a, string b, string c, object tag)
+                {
+                    var it = new ListViewItem(a); it.SubItems.Add(b); it.SubItems.Add(c); it.Tag = tag; items.Add(it);
+                };
+                try
+                {
+                    var sc = Scope(pc, @"root\cimv2");
+                    sc.Connect();
+
+                    // 1. Windows Defender + сторонние AV
+                    add("АНТИВИРУС И ЗАЩИТА", "", "", CAccent);
+                    bool gotDef = false;
+                    try
+                    {
+                        var dsc = Scope(pc, @"root\Microsoft\Windows\Defender");
+                        dsc.Connect();
+                        WmiEach(dsc, "SELECT AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated,QuickScanEndTime FROM MSFT_MpComputerStatus", delegate(ManagementObject o)
+                        {
+                            gotDef = true;
+                            bool avOn = Convert.ToBoolean(o["AntivirusEnabled"] ?? false);
+                            bool rtOn = Convert.ToBoolean(o["RealTimeProtectionEnabled"] ?? false);
+                            string sigVer = Convert.ToString(o["AntivirusSignatureVersion"]) ?? "";
+                            string sigDtTxt = "";
+                            bool stale = false;
+                            try
+                            {
+                                string raw = Convert.ToString(o["AntivirusSignatureLastUpdated"]);
+                                if (!string.IsNullOrEmpty(raw))
+                                {
+                                    DateTime dt = ManagementDateTimeConverter.ToDateTime(raw);
+                                    int days = (int)(DateTime.Now - dt).TotalDays;
+                                    stale = days > 7;
+                                    sigDtTxt = dt.ToString("dd.MM.yyyy HH:mm") + " (" + days + " дн назад)";
+                                }
+                            }
+                            catch { }
+                            add("Windows Defender", "Антивирус: " + (avOn ? "вкл" : "выкл") + ", в реальном времени: " + (rtOn ? "вкл" : "выкл"),
+                                (avOn && rtOn) ? "Защищён" : "Отключён", (avOn && rtOn) ? (object)CGood : CBad);
+                            if (sigVer.Length > 0 || sigDtTxt.Length > 0)
+                                add("Базы Defender", sigVer + (sigDtTxt.Length > 0 ? "  ·  " + sigDtTxt : ""), stale ? "Устарели" : "Актуальны", stale ? (object)CWarn : CGood);
+                        });
+                    }
+                    catch { }
+                    try
+                    {
+                        var avsc = Scope(pc, @"root\SecurityCenter2");
+                        avsc.Connect();
+                        WmiEach(avsc, "SELECT displayName,productState FROM AntiVirusProduct", delegate(ManagementObject o)
+                        {
+                            string nm = Convert.ToString(o["displayName"]) ?? "";
+                            uint ps = Convert.ToUInt32(o["productState"] ?? 0);
+                            bool on = ((ps >> 12) & 0xF) == 1;
+                            bool upToDate = ((ps >> 4) & 0xF) == 0;
+                            if (gotDef && nm.IndexOf("Windows Defender", StringComparison.OrdinalIgnoreCase) >= 0) return;
+                            gotDef = true;
+                            add(nm, "Базы: " + (upToDate ? "актуальны" : "требуют обновления"), on ? "Включён" : "Отключён", on ? (upToDate ? (object)CGood : CWarn) : CBad);
+                        });
+                    }
+                    catch { }
+                    if (!gotDef) add("Антивирус", "нет данных (требуются права администратора или Windows 10/11)", "", CDim);
+
+                    // 2. Брандмауэр Windows
+                    add("БРАНДМАУЭР WINDOWS", "", "", CAccent);
+                    try
+                    {
+                        using (var reg = new StdRegHelper(pc))
+                        {
+                            string[][] profs = {
+                                new string[] { "Профиль домена", @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile" },
+                                new string[] { "Частный профиль", @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile" },
+                                new string[] { "Общедоступный профиль", @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile" }
+                            };
+                            foreach (var pr in profs)
+                            {
+                                int? en = reg.GetDword(pr[1], "EnableFirewall");
+                                if (en.HasValue)
+                                    add(pr[0], en.Value == 1 ? "Фильтрация включена" : "Фильтрация отключена", en.Value == 1 ? "Вкл" : "Выкл", en.Value == 1 ? (object)CGood : CWarn);
+                            }
+                        }
+                    }
+                    catch { add("Брандмауэр", "не удалось прочитать профили из реестра", "", CDim); }
+
+                    // 3. BitLocker
+                    add("ШИФРОВАНИЕ BITLOCKER", "", "", CAccent);
+                    bool anyBl = false;
+                    try
+                    {
+                        var blsc = Scope(pc, @"root\CIMV2\Security\MicrosoftVolumeEncryption");
+                        blsc.Connect();
+                        WmiEach(blsc, "SELECT DriveLetter,ProtectionStatus,ConversionStatus,EncryptionPercentage FROM Win32_EncryptableVolume", delegate(ManagementObject o)
+                        {
+                            anyBl = true;
+                            string dl = Convert.ToString(o["DriveLetter"]) ?? "(том)";
+                            int ps = Convert.ToInt32(o["ProtectionStatus"] ?? 2);
+                            int cs = Convert.ToInt32(o["ConversionStatus"] ?? 0);
+                            int pct = Convert.ToInt32(o["EncryptionPercentage"] ?? 0);
+                            string cText = cs == 1 ? "Зашифрован" : (cs == 2 ? "Шифруется (" + pct + "%)" : (cs == 3 ? "Расшифровывается (" + pct + "%)" : "Не зашифрован"));
+                            string pText = ps == 1 ? "Защита вкл" : (ps == 0 ? "Защита выкл" : "Неизвестно");
+                            add("Том " + dl, cText + " (" + pct + "%)", pText, ps == 1 ? (object)CGood : (cs > 0 ? (object)CWarn : CDim));
+                        });
+                    }
+                    catch { }
+                    if (!anyBl) add("BitLocker", "не установлен или нет прав доступа к WMI BitLocker", "", CDim);
+
+                    // 4. Подключённые USB и сетевые диски
+                    add("ПОДКЛЮЧЁННЫЕ USB И СЕТЕВЫЕ ДИСКИ", "", "", CAccent);
+                    bool anyDev = false;
+                    try
+                    {
+                        WmiEach(sc, "SELECT Model,Size FROM Win32_DiskDrive WHERE InterfaceType='USB'", delegate(ManagementObject o)
+                        {
+                            anyDev = true;
+                            add("USB-накопитель", Convert.ToString(o["Model"]).Trim() + "  (" + Gb(Convert.ToDouble(o["Size"] ?? 0)) + ")", "Подключён", CWarn);
+                        });
+                    }
+                    catch { }
+                    try
+                    {
+                        WmiEach(sc, "SELECT DeviceID,DriveType,VolumeName,ProviderName,Size,FreeSpace FROM Win32_LogicalDisk WHERE DriveType=2 OR DriveType=4", delegate(ManagementObject o)
+                        {
+                            anyDev = true;
+                            int dt = Convert.ToInt32(o["DriveType"] ?? 0);
+                            string id = Convert.ToString(o["DeviceID"]);
+                            if (dt == 2)
+                            {
+                                double sz = Convert.ToDouble(o["Size"] ?? 0);
+                                add("Съёмный диск " + id, (Convert.ToString(o["VolumeName"]) ?? "") + (sz > 0 ? " (" + Gb(sz) + ")" : ""), "USB / флешка", CWarn);
+                            }
+                            else
+                            {
+                                add("Сетевой диск " + id, Convert.ToString(o["ProviderName"]) ?? "", "Сеть", null);
+                            }
+                        });
+                    }
+                    catch { }
+                    if (!anyDev) add("Устройства", "съёмные USB-носители и сетевые диски не обнаружены", "Чисто", CDim);
+                }
+                catch (Exception ex) { err = ShortErr(ex); }
+                try
+                {
+                    f.BeginInvoke(new Action(delegate
+                    {
+                        lv.BeginUpdate(); lv.Items.Clear();
+                        lv.Items.AddRange(items.ToArray());
+                        lv.EndUpdate();
+                        lbl.Text = err != null ? err : "Обновлено " + DateTime.Now.ToString("HH:mm:ss");
+                        lbl.ForeColor = err != null ? CBad : CDim;
+                        btnRef.Enabled = true;
+                    }));
+                }
+                catch { }
+            }) { IsBackground = true }.Start();
+        };
+        btnRef.Click += delegate { load(); };
+        f.Shown += delegate { load(); };
+        f.ShowDialog(this);
+        f.Dispose();
+    }
+}

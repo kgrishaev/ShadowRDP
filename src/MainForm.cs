@@ -208,6 +208,7 @@ partial class MainForm : Form
 
         var tm = MakeMenu();
         var miFind = tm.Items.Add("Найти сессии", null, delegate { Find(); });
+        var miPing = tm.Items.Add("Живой пинг...", null, delegate { ShowLivePing(); });
         var miWake = tm.Items.Add("Разбудить (Wake-on-LAN)", null, delegate { var p = GetPc(); if (p != null) Wake(p); });
         var miNote = tm.Items.Add("Заметка...", null, delegate { EditNote(); });
         var miMove = tm.Items.Add("Перенести в группу...", null, delegate { MovePcToGroup(); });
@@ -225,6 +226,7 @@ partial class MainForm : Form
             bool isPc = n.Tag as PcEntry != null;
             bool isGroup = !isPc && (n.Tag as string) != null;
             miFind.Visible = isPc;
+            miPing.Visible = isPc;
             miWake.Visible = isPc;
             miNote.Visible = isPc;
             miMove.Visible = isPc;
@@ -609,6 +611,10 @@ partial class MainForm : Form
 
         var mDiag = MakeSubMenu("Диагностика и система");
         mDiag.DropDownItems.Add("Ресурсы и состояние (ЦП, память, диски)...", null, delegate { ShowHardware(); });
+        mDiag.DropDownItems.Add("Безопасность (BitLocker, Defender, USB)...", null, delegate { ShowSecurity(); });
+        mDiag.DropDownItems.Add("Сбои, BSOD и Minidump...", null, delegate { ShowBsod(); });
+        mDiag.DropDownItems.Add("Живой пинг с графиком...", null, delegate { ShowLivePing(); });
+        mDiag.DropDownItems.Add(new ToolStripSeparator());
         mDiag.DropDownItems.Add("Процессы...", null, delegate { Procs(); });
         mDiag.DropDownItems.Add("Службы...", null, delegate { ShowServices(); });
         mDiag.DropDownItems.Add("Программы (поиск / удаление)...", null, delegate { Apps(); });
@@ -646,6 +652,7 @@ partial class MainForm : Form
         mMaint.DropDownItems.Add("Сообщить, когда ПК появится в сети", null, delegate { WatchPc(); });
         mMaint.DropDownItems.Add(new ToolStripSeparator());
         mMaint.DropDownItems.Add("Обновить политики (gpupdate)", null, delegate { GpUpdate(); });
+        mMaint.DropDownItems.Add("Удалённая установка ПО (.msi / .exe)...", null, delegate { ShowRemoteInstall(); });
         mMaint.DropDownItems.Add("Быстрые скрипты / команды...", null, delegate { ShowScripts(); });
         mMaint.DropDownItems.Add("Редактор hosts...", null, delegate { ShowHosts(); });
         mMaint.DropDownItems.Add("Очистка Temp / кэша...", null, delegate { ShowTempClean(); });
@@ -1541,6 +1548,10 @@ partial class MainForm : Form
         if (args.Remove("--aduser")) f.Shown += delegate { f.BeginInvoke(new Action(f.ShowAdUser)); };
         if (args.Remove("--hosts")) f.Shown += delegate { f.txtPc.Text = "localhost"; f.BeginInvoke(new Action(f.ShowHosts)); };
         if (args.Remove("--scripts")) f.Shown += delegate { f.txtPc.Text = "localhost"; f.BeginInvoke(new Action(f.ShowScripts)); };
+        if (args.Remove("--install")) f.Shown += delegate { f.txtPc.Text = "localhost"; f.BeginInvoke(new Action(f.ShowRemoteInstall)); };
+        if (args.Remove("--bsod")) f.Shown += delegate { f.txtPc.Text = "localhost"; f.BeginInvoke(new Action(f.ShowBsod)); };
+        if (args.Remove("--ping")) f.Shown += delegate { f.txtPc.Text = "localhost"; f.BeginInvoke(new Action(f.ShowLivePing)); };
+        if (args.Remove("--sec")) f.Shown += delegate { f.txtPc.Text = "localhost"; f.BeginInvoke(new Action(f.ShowSecurity)); };
         bool shot = args.Remove("--shot");
         if (args.Count > 0) f.Shown += delegate { f.txtPc.Text = args[0]; f.Find(); };
         if (shot) f.Shown += delegate { f.BeginInvoke(new Action(f.Screenshot)); };
