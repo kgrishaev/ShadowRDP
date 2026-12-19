@@ -337,7 +337,7 @@ partial class MainForm
 
                 string outp;
                 int code = RunEx("wevtutil.exe", "qe System" + (IsLocalPc(pc) ? "" : " /r:" + pc) +
-                    " /c:60 /rd:true /f:xml \"/q:*[System[(EventID=41 or EventID=1001 or EventID=6008 or EventID=1074)]]\"", out outp, 45000);
+                    " /c:60 /rd:true /f:xml \"/q:*[System[(EventID=41 or EventID=1001 or EventID=6008 or EventID=1074)]]\"", out outp, 45000, Encoding.UTF8);
                 if (outp.IndexOf("<Event", StringComparison.Ordinal) >= 0)
                 {
                     try
@@ -357,12 +357,22 @@ partial class MainForm
                             var dataParts = new List<string>();
                             foreach (System.Xml.XmlNode dn in ev.SelectNodes(".//*[local-name()='EventData']/*[local-name()='Data']"))
                             {
-                                string v = (dn.InnerText ?? "").Trim();
+                                string v = (dn.InnerText ?? "").Replace("\u200E", "").Replace("\u200F", "").Trim();
                                 if (v.Length == 0) continue;
                                 string an = dn.Attributes["Name"] != null ? dn.Attributes["Name"].Value : "";
-                                dataParts.Add(an.Length > 0 ? (an + "=" + v) : v);
+                                if (id == "1074")
+                                {
+                                    if (an == "param1") an = "Процесс";
+                                    else if (an == "param2") an = "ПК";
+                                    else if (an == "param3") an = "Причина";
+                                    else if (an == "param4") an = "Код причины";
+                                    else if (an == "param5") an = "Действие";
+                                    else if (an == "param6") an = "Комментарий";
+                                    else if (an == "param7") an = "Пользователь";
+                                }
+                                dataParts.Add(an.Length > 0 ? (an + ": " + v) : v);
                             }
-                            string full = string.Join(" | ", dataParts.ToArray());
+                            string full = string.Join("  |  ", dataParts.ToArray());
                             string kind = id == "41" ? "Внезапная перезагрузка (Kernel-Power)"
                                         : (id == "1001" ? "Синий экран / BugCheck (BSOD)"
                                         : (id == "6008" ? "Неожиданное выключение" : "Перезагрузка / выключение (штатная)"));

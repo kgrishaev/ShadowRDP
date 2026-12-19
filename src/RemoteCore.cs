@@ -692,13 +692,13 @@ partial class MainForm
     }
 
     // ---------- безопасный запуск внешних утилит (без deadlock, с таймаутом) ----------
-    static int RunEx(string exe, string args, out string output, int timeoutMs)
+    static int RunEx(string exe, string args, out string output, int timeoutMs, Encoding enc)
     {
         output = "";
         try
         {
             AutoConn(args);
-            var enc = Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+            if (enc == null) enc = Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
             var psi = new ProcessStartInfo(exe, args)
             {
                 UseShellExecute = false,
@@ -743,7 +743,8 @@ partial class MainForm
         catch (Exception ex) { output = ex.Message; return -1; }
     }
 
-    static int RunEx(string exe, string args, out string output) { return RunEx(exe, args, out output, 60000); }
+    static int RunEx(string exe, string args, out string output, int timeoutMs) { return RunEx(exe, args, out output, timeoutMs, null); }
+    static int RunEx(string exe, string args, out string output) { return RunEx(exe, args, out output, 60000, null); }
     static string Run(string exe, string args, int timeoutMs) { string o; RunEx(exe, args, out o, timeoutMs); return o; }
     static string Run(string exe, string args) { return Run(exe, args, 45000); }
 
