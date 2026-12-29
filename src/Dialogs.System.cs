@@ -771,6 +771,12 @@ partial class MainForm
                     catch { add("SMART: прогноз отказа", "нет данных", "", CDim); }
                     add("ТЕМПЕРАТУРА ЦП И ДАТЧИКИ", "", "", CAccent);
                     bool anyTemp = false, acpiDenied = false;
+                    var httpTemps = ReadLhmHttpTemps(pc);
+                    foreach (var kv in httpTemps)
+                    {
+                        anyTemp = true;
+                        add(kv.Key, kv.Value.ToString("0.0") + " °C", kv.Value >= 85 ? "Перегрев" : (kv.Value >= 70 ? "Высокая" : "Норма"), TempColor(kv.Value));
+                    }
                     foreach (var hwmNs in new string[] { @"root\LibreHardwareMonitor", @"root\OpenHardwareMonitor" })
                     {
                         if (anyTemp) break;

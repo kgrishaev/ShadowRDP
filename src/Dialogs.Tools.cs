@@ -1255,13 +1255,34 @@ partial class MainForm
             }
 
             string cfgPath = Path.Combine(uncDir, cfgName);
-            if (!File.Exists(cfgPath))
+            if (useOhm)
             {
+                if (!File.Exists(cfgPath))
+                {
+                    File.WriteAllText(cfgPath,
+                        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<configuration>\r\n  <appSettings>\r\n" +
+                        "    <add key=\"startMinMenuItem\" value=\"true\" />\r\n" +
+                        "    <add key=\"minTrayMenuItem\" value=\"true\" />\r\n" +
+                        "  </appSettings>\r\n</configuration>\r\n", Encoding.UTF8);
+                }
+            }
+            else
+            {
+                // Для LHM v0.9.5+ включаем встроенный HTTP JSON сервер на порту 8085 (WMI удалён в v0.9.5+)
                 File.WriteAllText(cfgPath,
                     "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<configuration>\r\n  <appSettings>\r\n" +
                     "    <add key=\"startMinMenuItem\" value=\"true\" />\r\n" +
                     "    <add key=\"minTrayMenuItem\" value=\"true\" />\r\n" +
+                    "    <add key=\"runWebServerMenuItem\" value=\"true\" />\r\n" +
+                    "    <add key=\"listenerPort\" value=\"8085\" />\r\n" +
+                    "    <add key=\"listenerIp\" value=\"+\" />\r\n" +
                     "  </appSettings>\r\n</configuration>\r\n", Encoding.UTF8);
+                try
+                {
+                    RemoteCmd(pc, "netsh.exe advfirewall firewall delete rule name=\"ShadowRDP Sensors (8085)\"");
+                    RemoteCmd(pc, "netsh.exe advfirewall firewall add rule name=\"ShadowRDP Sensors (8085)\" dir=in action=allow protocol=TCP localport=8085 profile=any");
+                }
+                catch { }
             }
 
             progress("создание задачи...");
@@ -1284,9 +1305,9 @@ partial class MainForm
             catch { }
             if (!running) return "процесс " + exeName + " завершился сразу после запуска (проверьте .NET и антивирус)";
 
-            double? t = ReadHwMonitorCpuTemp(pc, wmiNs);
+            double? t = useOhm ? ReadHwMonitorCpuTemp(pc, wmiNs) : (ReadLhmHttpCpuTemp(pc) ?? ReadHwMonitorCpuTemp(pc, wmiNs));
             string kind = useOhm ? "OHM (Win7)" : "LHM";
-            details = t.HasValue ? (kind + " работает · ЦП " + t.Value.ToString("0.0") + " °C") : (kind + " запущен, но датчик ЦП не обнаружен");
+            details = t.HasValue ? (kind + " работает · ЦП " + t.Value.ToString("0.0") + " °C") : (kind + " запущен, но датчик ЦП не ответил (проверьте порт 8085)");
             return "";
         }
         catch (Exception ex) { return ShortErr(ex); }
@@ -1309,6 +1330,7 @@ partial class MainForm
             string sFlag = IsLocalPc(pc) ? "" : (" /s " + pc);
             string o;
             RunEx("schtasks.exe", "/delete" + sFlag + " /tn \"" + taskName + "\" /f", out o, 20000);
+            try { RemoteCmd(pc, "netsh.exe advfirewall firewall delete rule name=\"ShadowRDP Sensors (8085)\""); } catch { }
 
             progress("удаление файлов...");
             foreach (var d in new string[] { @"C:\ProgramData\LibreHardwareMonitor", @"C:\ProgramData\OpenHardwareMonitor" })

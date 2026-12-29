@@ -617,6 +617,75 @@ partial class MainForm
         }
     }
 
+    static void WalkLhmJsonTemps(object nodeObj, List<KeyValuePair<string, double>> list)
+    {
+        var d = nodeObj as Dictionary<string, object>;
+        if (d == null) return;
+        object tObj, vObj, txtObj, sidObj, chObj;
+        string type = d.TryGetValue("Type", out tObj) ? Convert.ToString(tObj) : "";
+        string val = d.TryGetValue("Value", out vObj) ? Convert.ToString(vObj) : "";
+        string txt = d.TryGetValue("Text", out txtObj) ? Convert.ToString(txtObj) : "";
+        string sid = d.TryGetValue("SensorId", out sidObj) ? Convert.ToString(sidObj) : "";
+        if (string.Equals(type, "Temperature", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(val))
+        {
+            var m = Regex.Match(val, @"-?\d+(?:[.,]\d+)?");
+            double v;
+            if (m.Success && double.TryParse(m.Value.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && v > 5 && v < 130)
+            {
+                string label = txt;
+                if (!string.IsNullOrEmpty(sid) && sid.IndexOf("/cpu/", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    label.IndexOf("cpu", StringComparison.OrdinalIgnoreCase) < 0 && label.IndexOf("core", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    label.IndexOf("package", StringComparison.OrdinalIgnoreCase) < 0 && label.IndexOf("tctl", StringComparison.OrdinalIgnoreCase) < 0)
+                    label = "CPU " + label;
+                list.Add(new KeyValuePair<string, double>(label, v));
+            }
+        }
+        var ch = d.TryGetValue("Children", out chObj) ? chObj as System.Collections.IEnumerable : null;
+        if (ch != null)
+            foreach (var c in ch) WalkLhmJsonTemps(c, list);
+    }
+
+    static List<KeyValuePair<string, double>> ReadLhmHttpTemps(string pc)
+    {
+        var list = new List<KeyValuePair<string, double>>();
+        try
+        {
+            var rq = (HttpWebRequest)WebRequest.Create("http://" + pc + ":8085/data.json");
+            rq.Proxy = null;
+            rq.Timeout = 1500;
+            rq.ReadWriteTimeout = 2000;
+            using (var rs = rq.GetResponse())
+            using (var sr = new StreamReader(rs.GetResponseStream(), Encoding.UTF8))
+            {
+                string json = sr.ReadToEnd();
+                var ser = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+                WalkLhmJsonTemps(ser.DeserializeObject(json), list);
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    static double? ReadLhmHttpCpuTemp(string pc)
+    {
+        var list = ReadLhmHttpTemps(pc);
+        if (list.Count == 0) return null;
+        double? best = null, fallback = null;
+        foreach (var kv in list)
+        {
+            string l = (kv.Key ?? "").ToLowerInvariant();
+            if (l.Contains("package") || l.Contains("tctl") || l.Contains("tdie") || l.Contains("cpu"))
+            {
+                if (!best.HasValue || kv.Value > best.Value) best = kv.Value;
+            }
+            else if (l.Contains("core"))
+            {
+                if (!fallback.HasValue || kv.Value > fallback.Value) fallback = kv.Value;
+            }
+        }
+        return best ?? fallback;
+    }
+
     static double? ReadHwMonitorCpuTemp(string pc, string ns)
     {
         double? best = null, fallback = null;
@@ -647,7 +716,9 @@ partial class MainForm
     static double? ReadCpuTemp(string pc, ManagementScope cimv2, out string source)
     {
         source = null;
-        double? t = ReadHwMonitorCpuTemp(pc, @"root\LibreHardwareMonitor");
+        double? t = ReadLhmHttpCpuTemp(pc);
+        if (t.HasValue) { source = "LibreHardwareMonitor"; return t; }
+        t = ReadHwMonitorCpuTemp(pc, @"root\LibreHardwareMonitor");
         if (t.HasValue) { source = "LibreHardwareMonitor"; return t; }
         t = ReadHwMonitorCpuTemp(pc, @"root\OpenHardwareMonitor");
         if (t.HasValue) { source = "OpenHardwareMonitor"; return t; }
