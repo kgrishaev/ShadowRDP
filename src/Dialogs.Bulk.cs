@@ -730,6 +730,7 @@ partial class MainForm
 
         var lGrp = new Label { Text = "Группа", ForeColor = CDim, AutoSize = true, Location = new Point(478, 12), Font = fSmall, Anchor = AnchorStyles.Top | AnchorStyles.Right };
         var cbGrp = new ComboBox { Location = new Point(478, 32), Size = new Size(220, 28), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = CField, ForeColor = CFg, FlatStyle = FlatStyle.Flat, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        cbGrp.Items.Add("Все ПК");
         foreach (var g in groups) cbGrp.Items.Add(g);
         cbGrp.SelectedIndex = 0;
 
@@ -766,9 +767,10 @@ partial class MainForm
             string q = txtApp.Text.Trim();
             if (q.Length < 2) { lbl.Text = "Введите минимум 2 символа названия программы"; lbl.ForeColor = CWarn; return; }
             string grp = cbGrp.SelectedItem.ToString();
+            bool allPcs = grp == "Все ПК";
             var names = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in pcs) if (p.Group == grp && seen.Add(p.Name)) names.Add(p.Name);
+            foreach (var p in pcs) if ((allPcs || p.Group == grp) && seen.Add(p.Name)) names.Add(p.Name);
             if (names.Count == 0) return;
 
             stop = false;

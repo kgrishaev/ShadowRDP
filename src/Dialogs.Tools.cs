@@ -180,6 +180,12 @@ partial class MainForm
         var lTarget = new Label { Text = "Куда установить", ForeColor = CDim, AutoSize = true, Location = new Point(474, 70), Font = fSmall };
         var cbTarget = new ComboBox { Location = new Point(474, 90), Size = new Size(330, 28), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = CField, ForeColor = CFg, FlatStyle = FlatStyle.Flat, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
         if (curPc.Length > 0) cbTarget.Items.Add("Текущий ПК: " + curPc);
+        if (pcs.Count > 0)
+        {
+            var uniq = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in pcs) uniq.Add(p.Name);
+            cbTarget.Items.Add("Все ПК (" + uniq.Count + " шт.)");
+        }
         foreach (var g in GroupNames()) cbTarget.Items.Add("Группа: " + g);
         if (cbTarget.Items.Count > 0) cbTarget.SelectedIndex = 0;
 
@@ -224,6 +230,11 @@ partial class MainForm
                 string pc = sel.Substring("Текущий ПК: ".Length).Trim();
                 if (!IsValidHost(pc)) { lbl.Text = "Некорректное имя ПК"; lbl.ForeColor = CBad; return; }
                 targets.Add(pc);
+            }
+            else if (sel.StartsWith("Все ПК"))
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in pcs) if (seen.Add(p.Name)) targets.Add(p.Name);
             }
             else if (sel.StartsWith("Группа: "))
             {
@@ -1209,6 +1220,12 @@ partial class MainForm
         var lTarget = new Label { Text = "Целевой ПК или группа", ForeColor = CDim, AutoSize = true, Location = new Point(16, 72), Font = fSmall };
         var cbTarget = new ComboBox { Location = new Point(16, 92), Size = new Size(380, 28), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = CField, ForeColor = CFg, FlatStyle = FlatStyle.Flat };
         if (curPc.Length > 0) cbTarget.Items.Add("Текущий ПК: " + curPc);
+        if (pcs.Count > 0)
+        {
+            var uniq = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in pcs) uniq.Add(p.Name);
+            cbTarget.Items.Add("Все ПК (" + uniq.Count + " шт.)");
+        }
         foreach (var g in GroupNames()) cbTarget.Items.Add("Группа: " + g);
         if (cbTarget.Items.Count > 0) cbTarget.SelectedIndex = 0;
 
@@ -1263,6 +1280,11 @@ partial class MainForm
             {
                 string pc = sel.Substring("Текущий ПК: ".Length).Trim();
                 if (IsValidHost(pc)) targets.Add(pc);
+            }
+            else if (sel.StartsWith("Все ПК"))
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in pcs) if (seen.Add(p.Name)) targets.Add(p.Name);
             }
             else if (sel.StartsWith("Группа: "))
             {
