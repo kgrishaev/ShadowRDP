@@ -201,14 +201,14 @@ class SetupForm : Form
     CheckBox cStart, cDesk, cRun, cLaunch;
     SetupButton btnOk, btnBrowse, btnCancel;
 
-    static readonly Color CBg = Color.FromArgb(20, 22, 29);
-    static readonly Color CPanel = Color.FromArgb(29, 32, 42);
-    static readonly Color CField = Color.FromArgb(37, 41, 54);
-    static readonly Color CFg = Color.FromArgb(236, 239, 246);
-    static readonly Color CDim = Color.FromArgb(142, 150, 170);
-    static readonly Color CBorder = Color.FromArgb(52, 58, 76);
-    static readonly Color CAccent = Color.FromArgb(78, 140, 255);
-    static readonly Color CTool = Color.FromArgb(46, 51, 67);
+    static readonly Color CBg = Color.FromArgb(17, 19, 24);
+    static readonly Color CPanel = Color.FromArgb(27, 31, 39);
+    static readonly Color CField = Color.FromArgb(34, 39, 50);
+    static readonly Color CFg = Color.FromArgb(236, 239, 244);
+    static readonly Color CDim = Color.FromArgb(139, 148, 168);
+    static readonly Color CBorder = Color.FromArgb(46, 53, 68);
+    static readonly Color CAccent = Color.FromArgb(76, 141, 255);
+    static readonly Color CTool = Color.FromArgb(38, 43, 55);
 
     public SetupForm(string dir)
     {

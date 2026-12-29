@@ -13,14 +13,15 @@ partial class MainForm : Form
     // ---------- контролы ----------
     TextBox txtPc, txtTreeFilter, txtReason;
     Button btnMode, btnFind, btnConnect, btnC, btnMgmt, btnRdp, btnMsg, btnLogoff, btnMore, btnAdd, btnDel, btnFiles, btnView, btnCopyInfo;
-    Label lblCredBadge, lblPcsCount, lblTreeEmpty, status, statusHint;
+    Button btnProcs, btnSvcs, btnHw, btnPing, btnTheme, btnLog;
+    Label lblCredBadge, lblPcsCount, lblTreeEmpty, lblSessCount, lblListEmpty, status, statusHint;
     int modeIdx;
     static string ReasonField = "";
     ListView list;
-    TreeView tree;
+    PcTreeView tree;
+    PcSummaryPanel summaryPanel;
     TableLayoutPanel tools;
     CheckBox chkControl, chkNoConsent;
-    RichTextBox rtb;
     NotifyIcon ni;
     ToolTip tip;
     System.Windows.Forms.Timer onlineTimer;
@@ -59,24 +60,23 @@ partial class MainForm : Form
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Shadow RDP";
-        ClientSize = new Size(960, 710);
-        MinimumSize = new Size(880, 660);
+        ClientSize = new Size(1020, 690);
+        MinimumSize = new Size(900, 620);
         BackColor = CBg;
         ForeColor = CFg;
-        Font = new Font("Segoe UI", 9.8f);
+        Font = FBody;
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-        tip = new ToolTip { InitialDelay = 400, ReshowDelay = 200 };
+        tip = new ToolTip { InitialDelay = 350, ReshowDelay = 150 };
 
-        // --- шапка ---
+        // --- компактная верхняя шапка (48px) ---
         var header = new Panel
         {
-            Location = new Point(0, 0),
-            Size = new Size(960, 68),
-            BackColor = CPanel,
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            Size = new Size(1020, 48),
+            Dock = DockStyle.Top,
+            BackColor = CPanel
         };
         header.Paint += delegate(object s, PaintEventArgs e)
         {
@@ -84,31 +84,38 @@ partial class MainForm : Form
                 e.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
         };
 
+        int titleLeft = 16;
+        if (Icon != null)
+        {
+            var pic = new PictureBox
+            {
+                Location = new Point(14, 14),
+                Size = new Size(20, 20),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = CPanel,
+                Image = Icon.ToBitmap()
+            };
+            header.Controls.Add(pic);
+            titleLeft = 42;
+        }
         var title = new Label
         {
             Text = "Shadow RDP",
-            Font = new Font("Segoe UI Semibold", 16f),
+            Font = FTitleSm,
             ForeColor = CFg,
+            BackColor = CPanel,
             AutoSize = true,
-            Location = new Point(18, 10)
+            Location = new Point(titleLeft, 13)
         };
         var lblVer = new Label
         {
             Text = "v" + AppVersionText,
-            Font = fHead,
-            ForeColor = CAccent,
+            Font = fSmall,
+            ForeColor = CDim,
             BackColor = CField,
             AutoSize = true,
-            Padding = new Padding(6, 2, 6, 2),
-            Location = new Point(156, 17)
-        };
-        var sub = new Label
-        {
-            Text = "Удалённое управление, диагностика и помощь пользователям",
-            ForeColor = CDim,
-            AutoSize = true,
-            Location = new Point(20, 41),
-            Font = fSmall
+            Padding = new Padding(5, 1, 5, 1),
+            Location = new Point(titleLeft + 104, 16)
         };
 
         lblCredBadge = new Label
@@ -118,99 +125,183 @@ partial class MainForm : Form
             ForeColor = CWarn,
             BackColor = CField,
             AutoSize = false,
-            Size = new Size(220, 26),
+            Size = new Size(210, 28),
             TextAlign = ContentAlignment.MiddleCenter,
-            Location = new Point(580, 21),
+            Location = new Point(530, 10),
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
             Visible = false,
             Cursor = Cursors.Hand
         };
         lblCredBadge.Click += delegate { AskCred(); };
-        tip.SetToolTip(lblCredBadge, "Активна другая учётная запись. Нажмите, чтобы изменить.");
+        tip.SetToolTip(lblCredBadge, "Активна другая учётная запись. Нажмите, чтобы изменить или сбросить.");
 
-        btnMore = MakeButton("Действия  ▾", CTool, CFg);
-        btnMore.Location = new Point(812, 16);
-        btnMore.Size = new Size(130, 36);
+        btnTheme = MakeButton(Dark ? "☀" : "☾", CTool, CFg);
+        btnTheme.Font = new Font("Segoe UI Symbol", 10f);
+        btnTheme.Location = new Point(748, 9);
+        btnTheme.Size = new Size(34, 30);
+        btnTheme.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnTheme.Click += delegate { ToggleTheme(); };
+        tip.SetToolTip(btnTheme, Dark ? "Переключить на светлую тему" : "Переключить на тёмную тему");
+
+        btnLog = MakeButton("Журнал", CTool, CFg);
+        btnLog.Font = fSmall;
+        btnLog.Location = new Point(788, 9);
+        btnLog.Size = new Size(76, 30);
+        btnLog.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnLog.Click += delegate { ShowLog(); };
+        tip.SetToolTip(btnLog, "Открыть журнал действий");
+
+        btnMore = MakeButton("Инструменты  ▾", CTool, CFg);
+        btnMore.Font = fBtn;
+        btnMore.Location = new Point(870, 9);
+        btnMore.Size = new Size(134, 30);
         btnMore.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         btnMore.Click += delegate { moreMenu.Show(btnMore, new Point(0, btnMore.Height + 2)); };
+        tip.SetToolTip(btnMore, "Все инструменты диагностики, Active Directory, обслуживания и настроек");
         BuildMoreMenu();
 
-        header.Controls.AddRange(new Control[] { title, lblVer, sub, lblCredBadge, btnMore });
+        header.Controls.AddRange(new Control[] { title, lblVer, lblCredBadge, btnTheme, btnLog, btnMore });
 
-        // --- левая колонка: карточка «Мои ПК» ---
-        var sideCard = new CardPanel
+        // --- нижняя статусная полоса (30px) ---
+        var footer = new Panel
         {
-            Location = new Point(16, 82),
-            Size = new Size(242, 578),
-            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left
+            Size = new Size(1020, 30),
+            Dock = DockStyle.Bottom,
+            BackColor = CPanel
         };
+        footer.Paint += delegate(object s, PaintEventArgs e)
+        {
+            using (var pen = new Pen(CBorder, 1f))
+                e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+        };
+        status = new Label
+        {
+            Text = "Готово",
+            ForeColor = CDim,
+            AutoSize = false,
+            Size = new Size(660, 22),
+            Location = new Point(14, 4),
+            Font = fSmall,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+        };
+        statusHint = new Label
+        {
+            Text = "F5 — обновить  ·  Ctrl+F — фильтр  ·  Ctrl+Alt+S — трей",
+            ForeColor = CMuted,
+            AutoSize = false,
+            Size = new Size(320, 22),
+            Location = new Point(686, 4),
+            Font = fSmall,
+            TextAlign = ContentAlignment.MiddleRight,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right
+        };
+        footer.Controls.AddRange(new Control[] { status, statusHint });
 
+        // --- основная область: SplitContainer (левая панель ПК + правая рабочая область) ---
+        var split = new SplitContainer
+        {
+            Size = new Size(1020, 612),
+            Dock = DockStyle.Fill,
+            BackColor = CBorder,
+            SplitterWidth = 1,
+            FixedPanel = FixedPanel.Panel1,
+            Panel1MinSize = 180,
+            Panel2MinSize = 520,
+            SplitterDistance = 236
+        };
+        split.Panel1.BackColor = CSidebar;
+        split.Panel2.BackColor = CBg;
+
+        // --- левая панель «Мои ПК» ---
+        var sideTop = new Panel { Size = new Size(236, 78), Dock = DockStyle.Top, BackColor = CSidebar };
         var lblPcs = new Label
         {
             Text = "МОИ ПК",
             ForeColor = CDim,
             AutoSize = true,
-            Location = new Point(12, 11),
+            Location = new Point(14, 12),
             Font = fHead,
-            BackColor = CPanel
+            BackColor = CSidebar
         };
         lblPcsCount = new Label
         {
             Text = "0",
             ForeColor = CDim,
             AutoSize = false,
-            Size = new Size(80, 18),
-            Location = new Point(150, 11),
+            Size = new Size(112, 18),
+            Location = new Point(112, 12),
             Font = fSmall,
             TextAlign = ContentAlignment.MiddleRight,
-            BackColor = CPanel
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            BackColor = CSidebar
         };
 
-        txtTreeFilter = new TextBox
-        {
-            Location = new Point(12, 34),
-            Size = new Size(218, 25),
-            BackColor = CField,
-            ForeColor = CFg,
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = fSmall
-        };
-        SetPlaceholder(txtTreeFilter, "Фильтр по списку ПК...");
+        txtTreeFilter = new TextBox { Font = fSmall };
+        SetPlaceholder(txtTreeFilter, "Фильтр по ПК, группе, заметке...");
         txtTreeFilter.TextChanged += delegate { BuildTree(); };
-
-        tree = new TreeView
+        var filterFrame = new InputFrame(txtTreeFilter, true)
         {
-            Location = new Point(8, 66),
-            Size = new Size(226, 462),
-            BackColor = CPanel,
-            ForeColor = CFg,
-            BorderStyle = BorderStyle.None,
-            ShowLines = false,
-            ShowRootLines = false,
-            HideSelection = false,
-            FullRowSelect = true,
-            ShowNodeToolTips = true,
-            ItemHeight = 26,
-            Font = new Font("Segoe UI", 9.6f),
-            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+            Location = new Point(12, 38),
+            Size = new Size(212, 30),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
         };
-        EnableTreeDoubleBuffer(tree);
+        sideTop.Controls.AddRange(new Control[] { lblPcs, lblPcsCount, filterFrame });
+
+        var sideBottom = new Panel { Dock = DockStyle.Bottom, Height = 44, BackColor = CSidebar, Padding = new Padding(10, 6, 10, 8) };
+        sideBottom.Paint += delegate(object s, PaintEventArgs e)
+        {
+            using (var pen = new Pen(CBorderSubtle, 1f))
+                e.Graphics.DrawLine(pen, 0, 0, sideBottom.Width, 0);
+        };
+        var sideBtns = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = CSidebar };
+        sideBtns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55f));
+        sideBtns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45f));
+        sideBtns.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+        btnAdd = MakeButton("+ Добавить", CTool, CFg);
+        btnAdd.Font = fSmall;
+        btnAdd.Dock = DockStyle.Fill;
+        btnAdd.Margin = new Padding(0, 0, 5, 0);
+        btnAdd.Click += delegate { AddCurrent(); };
+        tip.SetToolTip(btnAdd, "Добавить текущий компьютер в список «Мои ПК»");
+
+        btnDel = MakeButton("Удалить", CTool, CFg);
+        btnDel.Font = fSmall;
+        btnDel.Dock = DockStyle.Fill;
+        btnDel.Margin = new Padding(0);
+        btnDel.Click += delegate { DeleteNode(); };
+        tip.SetToolTip(btnDel, "Удалить выбранный ПК или группу (Delete)");
+
+        sideBtns.Controls.Add(btnAdd, 0, 0);
+        sideBtns.Controls.Add(btnDel, 1, 0);
+        sideBottom.Controls.Add(sideBtns);
+
+        tree = new PcTreeView
+        {
+            Dock = DockStyle.Fill,
+            BackColor = CSidebar,
+            ForeColor = CFg,
+            Font = FBody,
+            IsOnline = delegate(string nm) { bool up; return online.TryGetValue(nm, out up) && up; },
+            IsWatched = delegate(string nm) { lock (watchOnline) return watchOnline.Contains(nm); },
+            GetGroupCount = delegate(string g)
+            {
+                int upCnt = 0, grpTotal = 0;
+                foreach (var p in pcs)
+                {
+                    if (p.Group != g) continue;
+                    grpTotal++;
+                    bool up;
+                    if (online.TryGetValue(p.Name, out up) && up) upCnt++;
+                }
+                return upCnt + "/" + grpTotal;
+            }
+        };
         tree.KeyDown += delegate(object s, KeyEventArgs e)
         {
             if (e.KeyCode == Keys.Delete && tree.SelectedNode != null) { DeleteNode(); e.Handled = true; }
             else if (e.KeyCode == Keys.Enter && tree.SelectedNode != null && tree.SelectedNode.Tag is PcEntry) { Find(); e.Handled = true; }
-        };
-        lblTreeEmpty = new Label
-        {
-            Text = "Список ПК пуст.\n\nНажмите «+ Добавить»\nили Действия → Импорт",
-            ForeColor = CDim,
-            BackColor = CPanel,
-            Font = fSmall,
-            AutoSize = false,
-            Size = new Size(210, 90),
-            Location = new Point(16, 150),
-            TextAlign = ContentAlignment.MiddleCenter,
-            Visible = false
         };
         tree.AfterSelect += delegate(object s, TreeViewEventArgs e)
         {
@@ -224,6 +315,17 @@ partial class MainForm : Form
             if (pe != null) { txtPc.Text = pe.Name; Find(); }
         };
         tree.NodeMouseClick += delegate(object s, TreeNodeMouseClickEventArgs e) { tree.SelectedNode = e.Node; };
+
+        lblTreeEmpty = new Label
+        {
+            Text = "Список ПК пуст\n\nНажмите «+ Добавить»\nили Инструменты → Импорт",
+            ForeColor = CDim,
+            BackColor = CSidebar,
+            Font = fSmall,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Visible = false
+        };
 
         var tm = MakeMenu();
         var miFind = tm.Items.Add("Найти сессии", null, delegate { Find(); });
@@ -266,117 +368,195 @@ partial class MainForm : Form
         };
         tree.ContextMenuStrip = tm;
 
-        btnAdd = MakeButton("+ Добавить", CTool, CFg);
-        btnAdd.Location = new Point(10, 536);
-        btnAdd.Size = new Size(110, 32);
-        btnAdd.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-        btnAdd.Click += delegate { AddCurrent(); };
-        tip.SetToolTip(btnAdd, "Добавить текущий компьютер в список «Мои ПК»");
-
-        btnDel = MakeButton("Удалить", CTool, CFg);
-        btnDel.Location = new Point(126, 536);
-        btnDel.Size = new Size(106, 32);
-        btnDel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-        btnDel.Click += delegate { DeleteNode(); };
-        tip.SetToolTip(btnDel, "Удалить выбранный ПК или группу (Delete)");
-
-        sideCard.Controls.AddRange(new Control[] { lblPcs, lblPcsCount, txtTreeFilter, tree, lblTreeEmpty, btnAdd, btnDel });
+        split.Panel1.Controls.Add(tree);
+        split.Panel1.Controls.Add(lblTreeEmpty);
+        split.Panel1.Controls.Add(sideTop);
+        split.Panel1.Controls.Add(sideBottom);
         lblTreeEmpty.BringToFront();
 
-        // --- правая часть ---
-        var lbl = new Label { Text = "КОМПЬЮТЕР", ForeColor = CDim, AutoSize = true, Location = new Point(274, 82), Font = fHead };
-        var lblMode = new Label { Text = "РЕЖИМ", ForeColor = CDim, AutoSize = true, Location = new Point(698, 82), Font = fHead, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        // --- правая рабочая область ---
+        int rw = split.Panel2.ClientSize.Width;
+        if (rw < 500) rw = 783;
 
         txtPc = new TextBox
         {
-            Location = new Point(274, 102),
-            Size = new Size(416, 30),
-            BackColor = CField,
-            ForeColor = CFg,
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = new Font("Segoe UI", 11.5f),
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Font = new Font("Segoe UI", 10.5f),
             AutoCompleteMode = AutoCompleteMode.SuggestAppend,
             AutoCompleteSource = AutoCompleteSource.CustomSource
         };
-        SetPlaceholder(txtPc, "Имя ПК или IP-адрес (Enter — найти)...");
+        SetPlaceholder(txtPc, "Имя компьютера или IP-адрес (Enter — найти, Ctrl+L — фокус)...");
         txtPc.KeyDown += delegate(object s, KeyEventArgs e)
         {
             if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; if (Win7) Connect(); else Find(); }
         };
         txtPc.TextChanged += delegate { detWin7 = false; UpdateButtons(); };
 
+        var pcFrame = new InputFrame(txtPc, true)
+        {
+            Location = new Point(16, 14),
+            Size = new Size(rw - 278, 34),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+        };
+
         btnMode = MakeButton("Авто  ▾", CTool, CFg);
-        btnMode.Location = new Point(698, 101);
-        btnMode.Size = new Size(146, 32);
+        btnMode.Location = new Point(rw - 254, 14);
+        btnMode.Size = new Size(134, 34);
         btnMode.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         var modeMenu = MakeMenu();
         modeMenu.Items.Add("Авто (определить ОС)", null, delegate { SetMode(0); ApplyMode(true); });
         modeMenu.Items.Add("Shadow (Win 8.1+)", null, delegate { SetMode(1); ApplyMode(true); });
         modeMenu.Items.Add("Win7 (помощник)", null, delegate { SetMode(2); ApplyMode(true); });
         btnMode.Click += delegate { modeMenu.Show(btnMode, new Point(0, btnMode.Height + 2)); };
+        tip.SetToolTip(btnMode, "Режим подключения: Авто (Shadow/Win7), Shadow или Удалённый помощник");
 
         btnFind = MakeButton("Найти", CAccent, Color.White);
-        btnFind.Location = new Point(852, 101);
-        btnFind.Size = new Size(92, 32);
+        btnFind.Location = new Point(rw - 112, 14);
+        btnFind.Size = new Size(96, 34);
         btnFind.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         btnFind.Click += delegate { Find(); };
         tip.SetToolTip(btnFind, "Проверить состояние ПК и найти сессии пользователей (Enter / F5)");
-        tip.SetToolTip(btnMode, "Режим подключения: Авто (Shadow/Win7), Shadow или Удалённый помощник");
 
-        // карточка информации о ПК
-        var infoCard = new CardPanel
+        // структурированная карточка телеметрии ПК
+        summaryPanel = new PcSummaryPanel
         {
-            Location = new Point(274, 144),
-            Size = new Size(670, 126),
-            Padding = new Padding(12, 10, 12, 10),
+            Location = new Point(16, 58),
+            Size = new Size(rw - 32, 144),
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
-        };
-        rtb = new RichTextBox
-        {
-            Dock = DockStyle.Fill,
-            ReadOnly = true,
-            BorderStyle = BorderStyle.None,
-            BackColor = CPanel,
-            ForeColor = CFg,
-            Font = new Font("Segoe UI", 9.5f),
-            ScrollBars = RichTextBoxScrollBars.Vertical,
-            TabStop = false,
-            Cursor = Cursors.Default
         };
         btnCopyInfo = MakeButton("Копировать", CTool, CFg);
         btnCopyInfo.Font = fSmall;
-        btnCopyInfo.Size = new Size(102, 24);
-        btnCopyInfo.Location = new Point(558, 8);
+        btnCopyInfo.Size = new Size(98, 24);
+        btnCopyInfo.Location = new Point(summaryPanel.Width - 110, 10);
         btnCopyInfo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         btnCopyInfo.Visible = false;
         btnCopyInfo.Click += delegate { CopyPcSummary(); };
         tip.SetToolTip(btnCopyInfo, "Скопировать сводку по ПК в буфер обмена (для тикета HelpDesk)");
-        infoCard.Controls.Add(btnCopyInfo);
-        infoCard.Controls.Add(rtb);
-        btnCopyInfo.BringToFront();
-        AddSeg("Введите имя компьютера и нажмите Enter — здесь появится сводка по системе, ресурсам и политике Shadow.", CDim);
+        summaryPanel.Controls.Add(btnCopyInfo);
 
-        // карточка сессий
+        // панель быстрых действий по ПК (1 клик до частых инструментов)
+        btnC = MakeTool("C$", delegate { OpenC(); });
+        tip.SetToolTip(btnC, "Открыть административную шару \\\\ПК\\C$ в Проводнике");
+        btnMgmt = MakeTool("Управление", delegate { OpenMgmt(); });
+        tip.SetToolTip(btnMgmt, "Открыть «Управление компьютером» (compmgmt.msc)");
+        btnRdp = MakeTool("RDP", delegate { OpenRdp(); });
+        tip.SetToolTip(btnRdp, "Открыть обычный полноэкранный RDP");
+        var filesMenu = MakeMenu();
+        filesMenu.Items.Add("Отправить файлы на ПК...", null, delegate { SendFiles(); });
+        filesMenu.Items.Add("Забрать файлы с ПК...", null, delegate { FetchFiles(); });
+        btnFiles = MakeTool("Файлы ▾", delegate { filesMenu.Show(btnFiles, new Point(0, btnFiles.Height + 2)); });
+        tip.SetToolTip(btnFiles, "Отправить или забрать файлы по сети");
+        btnProcs = MakeTool("Процессы", delegate { Procs(); });
+        tip.SetToolTip(btnProcs, "Диспетчер процессов удалённого ПК");
+        btnSvcs = MakeTool("Службы", delegate { ShowServices(); });
+        tip.SetToolTip(btnSvcs, "Управление службами Windows");
+        btnHw = MakeTool("Ресурсы", delegate { ShowHardware(); });
+        tip.SetToolTip(btnHw, "Подробно: CPU, RAM, диски, SMART, температура");
+        btnPing = MakeTool("Пинг", delegate { ShowLivePing(); });
+        tip.SetToolTip(btnPing, "Живой пинг с графиком и уведомлениями");
+
+        tools = new TableLayoutPanel
+        {
+            Location = new Point(16, 212),
+            Size = new Size(rw - 32, 32),
+            ColumnCount = 8,
+            RowCount = 1,
+            BackColor = CBg,
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+        };
+        tools.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        var tb = new Button[] { btnC, btnMgmt, btnRdp, btnFiles, btnProcs, btnSvcs, btnHw, btnPing };
+        float[] colPct = { 7.5f, 16.5f, 8.5f, 13.5f, 15.5f, 13.5f, 14f, 11f };
+        for (int i = 0; i < tb.Length; i++)
+        {
+            if (i == tb.Length - 1) tb[i].Margin = new Padding(0);
+            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, colPct[i]));
+            tools.Controls.Add(tb[i], i, 0);
+        }
+
+        // карточка сессий с встроенной шапкой и действиями над выбранной сессией
         var listCard = new CardPanel
         {
-            Location = new Point(274, 280),
-            Size = new Size(670, 212),
-            Padding = new Padding(2),
-            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+            Location = new Point(16, 254),
+            Size = new Size(rw - 32, 252),
+            Padding = new Padding(1),
+            Anchor = AnchorAll
         };
+        var listHeader = new Panel { Size = new Size(listCard.Width - 2, 38), Dock = DockStyle.Top, BackColor = CPanel };
+        listHeader.Paint += delegate(object s, PaintEventArgs e)
+        {
+            using (var pen = new Pen(CBorderSubtle, 1f))
+                e.Graphics.DrawLine(pen, 0, listHeader.Height - 1, listHeader.Width, listHeader.Height - 1);
+        };
+        var lblSess = new Label
+        {
+            Text = "СЕССИИ ПОЛЬЗОВАТЕЛЕЙ",
+            ForeColor = CDim,
+            Font = fHead,
+            AutoSize = true,
+            Location = new Point(12, 11),
+            BackColor = CPanel
+        };
+        lblSessCount = new Label
+        {
+            Text = "",
+            ForeColor = CMuted,
+            Font = fSmall,
+            AutoSize = true,
+            Location = new Point(176, 11),
+            BackColor = CPanel
+        };
+
+        btnView = MakeButton("Просмотр", CTool, CFg);
+        btnView.Font = fSmall;
+        btnView.Size = new Size(86, 26);
+        btnView.Location = new Point(listCard.Width - 284, 6);
+        btnView.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnView.Click += delegate { Screenshot(); };
+        tip.SetToolTip(btnView, "Открыть Shadow RDP в режиме «только просмотр» (без управления)");
+
+        btnMsg = MakeButton("Сообщение", CTool, CFg);
+        btnMsg.Font = fSmall;
+        btnMsg.Size = new Size(92, 26);
+        btnMsg.Location = new Point(listCard.Width - 192, 6);
+        btnMsg.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnMsg.Click += delegate { SendMsg(); };
+        tip.SetToolTip(btnMsg, "Отправить всплывающее сообщение выбранному пользователю");
+
+        btnLogoff = MakeSubtleDangerButton("Завершить");
+        btnLogoff.Size = new Size(86, 26);
+        btnLogoff.Location = new Point(listCard.Width - 94, 6);
+        btnLogoff.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        btnLogoff.Click += delegate { Logoff(); };
+        tip.SetToolTip(btnLogoff, "Принудительно завершить выбранную сессию пользователя");
+
+        listHeader.Controls.AddRange(new Control[] { lblSess, lblSessCount, btnView, btnMsg, btnLogoff });
+
         list = MakeListView();
         list.Dock = DockStyle.Fill;
         list.SelectedIndexChanged += delegate { UpdateButtons(); };
         list.DoubleClick += delegate { Connect(); };
         list.KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) Connect(); };
         list.SizeChanged += delegate { FitColumns(); };
-        list.Columns.Add("ID", 60);
-        list.Columns.Add("Пользователь", 200);
-        list.Columns.Add("Состояние", 105);
-        list.Columns.Add("Простой", 95);
+        list.Columns.Add("ID", 56);
+        list.Columns.Add("Пользователь", 210);
+        list.Columns.Add("Состояние", 104);
+        list.Columns.Add("Простой", 104);
         list.Columns.Add("Сессия", 120);
-        listCard.Controls.Add(list);
+
+        lblListEmpty = new Label
+        {
+            Text = "Нажмите «Найти», чтобы загрузить список сессий пользователей",
+            ForeColor = CMuted,
+            BackColor = CPanel,
+            Font = fSmall,
+            AutoSize = false,
+            Size = new Size(460, 28),
+            TextAlign = ContentAlignment.MiddleCenter
+        };
+        listCard.SizeChanged += delegate
+        {
+            lblListEmpty.Location = new Point(Math.Max(12, (listCard.Width - lblListEmpty.Width) / 2), 38 + Math.Max(40, (listCard.Height - 66) / 2));
+        };
 
         var cm = MakeMenu();
         cm.Items.Add("Подключиться", null, delegate { Connect(); });
@@ -388,121 +568,55 @@ partial class MainForm : Form
         cm.Opening += delegate(object s, System.ComponentModel.CancelEventArgs e) { if (list.SelectedItems.Count == 0 || Win7) e.Cancel = true; };
         list.ContextMenuStrip = cm;
 
-        // панель быстрых инструментов
-        btnC = MakeTool("Диск C$", delegate { OpenC(); });
-        tip.SetToolTip(btnC, "Открыть административную шару \\\\ПК\\C$ в Проводнике");
-        btnMgmt = MakeTool("Управление", delegate { OpenMgmt(); });
-        tip.SetToolTip(btnMgmt, "Открыть оснастку «Управление компьютером» (compmgmt.msc)");
-        btnRdp = MakeTool("RDP", delegate { OpenRdp(); });
-        tip.SetToolTip(btnRdp, "Открыть обычный полноэкранный RDP");
-        var filesMenu = MakeMenu();
-        filesMenu.Items.Add("Отправить файлы на ПК...", null, delegate { SendFiles(); });
-        filesMenu.Items.Add("Забрать файлы с ПК...", null, delegate { FetchFiles(); });
-        btnFiles = MakeTool("Файлы  ▾", delegate { filesMenu.Show(btnFiles, new Point(0, btnFiles.Height + 2)); });
-        tip.SetToolTip(btnFiles, "Отправить или забрать файлы по сети");
-        btnView = MakeTool("Просмотр", delegate { Screenshot(); });
-        tip.SetToolTip(btnView, "Открыть Shadow RDP в режиме «только просмотр» (без управления)");
-        btnMsg = MakeTool("Сообщение", delegate { SendMsg(); });
-        tip.SetToolTip(btnMsg, "Отправить всплывающее сообщение выбранному пользователю");
-        btnLogoff = MakeTool("Завершить", delegate { Logoff(); });
-        tip.SetToolTip(btnLogoff, "Принудительно завершить выбранную сессию пользователя");
+        listCard.Controls.Add(list);
+        listCard.Controls.Add(lblListEmpty);
+        listCard.Controls.Add(listHeader);
+        lblListEmpty.BringToFront();
 
-        tools = new TableLayoutPanel
-        {
-            Location = new Point(274, 502),
-            Size = new Size(670, 34),
-            ColumnCount = 7,
-            RowCount = 1,
-            BackColor = CBg,
-            Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
-        };
-        tools.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-        var tb = new Button[] { btnC, btnMgmt, btnRdp, btnFiles, btnView, btnMsg, btnLogoff };
-        for (int i = 0; i < tb.Length; i++)
-        {
-            if (i == tb.Length - 1) tb[i].Margin = new Padding(0);
-            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 7f));
-            tools.Controls.Add(tb[i], i, 0);
-        }
-
-        // нижняя карточка подключения
+        // компактная нижняя карточка подключения (Action Dock)
         var connCard = new CardPanel
         {
-            Location = new Point(274, 546),
-            Size = new Size(670, 114),
+            Location = new Point(16, 516),
+            Size = new Size(rw - 32, 82),
             Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
         };
 
-        chkControl = MakeCheck("Управление (иначе только просмотр)", true);
-        chkControl.Location = new Point(14, 12);
+        chkControl = MakeCheck("Управление (иначе просмотр)", true);
+        chkControl.Location = new Point(14, 11);
         chkControl.BackColor = CPanel;
-        chkNoConsent = MakeCheck("Без запроса согласия у пользователя", true);
-        chkNoConsent.Location = new Point(14, 36);
+        chkNoConsent = MakeCheck("Без согласия", true);
+        chkNoConsent.Location = new Point(236, 11);
         chkNoConsent.BackColor = CPanel;
 
-        txtReason = new TextBox
-        {
-            Location = new Point(14, 70),
-            Size = new Size(432, 27),
-            BackColor = CField,
-            ForeColor = CFg,
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = fSmall,
-            Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
-        };
+        txtReason = new TextBox { Font = fSmall };
         SetPlaceholder(txtReason, "Причина подключения (необязательно, попадёт в журнал)...");
         txtReason.TextChanged += delegate { ReasonField = txtReason.Text.Trim(); };
-
-        btnConnect = MakeButton("Подключиться", CGoodBtn, Color.White);
-        btnConnect.Size = new Size(196, 44);
-        btnConnect.Location = new Point(460, 56);
-        btnConnect.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-        btnConnect.Font = new Font("Segoe UI Semibold", 10.5f);
-        btnConnect.Click += delegate { Connect(); };
-
-        connCard.Controls.AddRange(new Control[] { chkControl, chkNoConsent, txtReason, btnConnect });
-
-        // нижняя статусная полоса
-        var footer = new Panel
+        var reasonFrame = new InputFrame(txtReason, true)
         {
-            Location = new Point(0, 676),
-            Size = new Size(960, 34),
-            BackColor = CPanel,
+            Location = new Point(14, 39),
+            Size = new Size(connCard.Width - 222, 31),
             Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
         };
-        footer.Paint += delegate(object s, PaintEventArgs e)
-        {
-            using (var pen = new Pen(CBorder, 1f))
-                e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
-        };
-        status = new Label
-        {
-            Text = "Готово",
-            ForeColor = CDim,
-            AutoSize = false,
-            Size = new Size(680, 24),
-            Location = new Point(16, 5),
-            Font = fSmall,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
-        };
-        statusHint = new Label
-        {
-            Text = "F5 — обновить  ·  Ctrl+Alt+S — трей",
-            ForeColor = CDim,
-            AutoSize = false,
-            Size = new Size(244, 24),
-            Location = new Point(700, 5),
-            Font = fSmall,
-            TextAlign = ContentAlignment.MiddleRight,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right
-        };
-        footer.Controls.AddRange(new Control[] { status, statusHint });
 
-        Controls.AddRange(new Control[] { header, sideCard, lbl, lblMode, txtPc, btnMode, btnFind, infoCard, listCard, tools, connCard, footer });
+        btnConnect = MakeButton("Подключиться", CGoodBtn, Color.White);
+        btnConnect.Size = new Size(186, 48);
+        btnConnect.Location = new Point(connCard.Width - 200, 18);
+        btnConnect.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+        btnConnect.Font = new Font("Segoe UI Semibold", 10.2f);
+        btnConnect.Click += delegate { Connect(); };
+
+        connCard.Controls.AddRange(new Control[] { chkControl, chkNoConsent, reasonFrame, btnConnect });
+
+        split.Panel2.Controls.AddRange(new Control[] { pcFrame, btnMode, btnFind, summaryPanel, tools, listCard, connCard });
+
+        Controls.Add(split);
+        Controls.Add(header);
+        Controls.Add(footer);
         ResumeLayout(false);
         PerformLayout();
-        lblVer.Location = new Point(title.Right + 10, title.Top + 7);
+        lblVer.Location = new Point(title.Right + 8, title.Top + 3);
+        lblSessCount.Location = new Point(lblSess.Right + 8, lblSess.Top + 1);
+        lblListEmpty.Location = new Point(Math.Max(12, (listCard.Width - lblListEmpty.Width) / 2), 38 + Math.Max(40, (listCard.Height - 66) / 2));
         FitColumns();
 
         KeyDown += delegate(object s, KeyEventArgs e)
@@ -605,9 +719,6 @@ partial class MainForm : Form
     }
 
     void SetStatus(string text, Color c) { status.Text = text; status.ForeColor = c; }
-    void AddSeg(string text, Color c) { rtb.SelectionStart = rtb.TextLength; rtb.SelectionLength = 0; rtb.SelectionColor = c; rtb.AppendText(text); }
-    void Nl() { rtb.AppendText("\n"); }
-    void KV(string k, string v) { AddSeg(k + ": ", CDim); AddSeg(v + "     ", CFg); }
 
     void UpdateButtons()
     {
@@ -618,6 +729,10 @@ partial class MainForm : Form
         btnC.Enabled = hasPc;
         btnMgmt.Enabled = hasPc;
         btnRdp.Enabled = hasPc;
+        btnProcs.Enabled = hasPc;
+        btnSvcs.Enabled = hasPc;
+        btnHw.Enabled = hasPc;
+        btnPing.Enabled = hasPc;
         btnMsg.Enabled = !w && sel;
         btnLogoff.Enabled = !w && sel;
         btnFiles.Enabled = hasPc;
@@ -791,14 +906,12 @@ partial class MainForm : Form
                 matched.Add(p);
             }
             if (matched.Count == 0) continue;
-            var gn = new TreeNode(g + " (" + upCnt + "/" + grpTotal + ")") { Tag = "g:" + g, NodeFont = fTreeGroup, ForeColor = CDim };
+            var gn = new TreeNode(g) { Tag = "g:" + g };
             foreach (var p in matched)
             {
-                var n = new TreeNode("● " + p.Name) { Tag = p };
+                var n = new TreeNode(p.Name) { Tag = p };
                 string nt;
                 if (notes.TryGetValue(p.Name.ToUpperInvariant(), out nt) && nt.Length > 0) n.ToolTipText = nt;
-                bool up;
-                n.ForeColor = online.TryGetValue(p.Name, out up) && up ? CGood : CDim;
                 gn.Nodes.Add(n);
                 totalShown++;
                 if (keep != null && string.Equals(keep, p.Name, StringComparison.OrdinalIgnoreCase)) tree.SelectedNode = n;
@@ -807,29 +920,31 @@ partial class MainForm : Form
         }
         tree.ExpandAll();
         tree.EndUpdate();
-        if (lblTreeEmpty != null) lblTreeEmpty.Visible = pcs.Count == 0;
-        if (lblPcsCount != null) lblPcsCount.Text = q.Length > 0 ? totalShown + "/" + pcs.Count : pcs.Count.ToString();
+        if (lblTreeEmpty != null)
+        {
+            bool empty = pcs.Count == 0;
+            lblTreeEmpty.Visible = empty;
+            tree.Visible = !empty;
+        }
+        if (lblPcsCount != null)
+        {
+            int upAll = 0;
+            foreach (var p in pcs) { bool u; if (online.TryGetValue(p.Name, out u) && u) upAll++; }
+            lblPcsCount.Text = q.Length > 0 ? totalShown + " из " + pcs.Count : (upAll + "/" + pcs.Count + " онлайн");
+        }
         RefreshAuto();
         UpdateButtons();
     }
 
     void UpdateGroupHeaders()
     {
-        foreach (TreeNode gn in tree.Nodes)
+        if (lblPcsCount != null && txtTreeFilter.Text.Trim().Length == 0)
         {
-            string tag = gn.Tag as string;
-            if (tag == null || !tag.StartsWith("g:")) continue;
-            string g = tag.Substring(2);
-            int upCnt = 0, grpTotal = 0;
-            foreach (var p in pcs)
-            {
-                if (p.Group != g) continue;
-                grpTotal++;
-                bool up;
-                if (online.TryGetValue(p.Name, out up) && up) upCnt++;
-            }
-            gn.Text = g + " (" + upCnt + "/" + grpTotal + ")";
+            int upAll = 0;
+            foreach (var p in pcs) { bool u; if (online.TryGetValue(p.Name, out u) && u) upAll++; }
+            lblPcsCount.Text = upAll + "/" + pcs.Count + " онлайн";
         }
+        tree.Invalidate();
     }
 
     // ---------- онлайн-статус (ограниченный параллелизм, без наложения тиков) ----------
@@ -851,13 +966,7 @@ partial class MainForm : Form
                     BeginInvoke(new Action(delegate
                     {
                         online[nm] = up;
-                        foreach (TreeNode g in tree.Nodes)
-                            foreach (TreeNode n in g.Nodes)
-                            {
-                                var pe = n.Tag as PcEntry;
-                                if (pe != null && string.Equals(pe.Name, nm, StringComparison.OrdinalIgnoreCase))
-                                    n.ForeColor = up ? CGood : CDim;
-                            }
+                        tree.Invalidate();
                     }));
             }
             catch { }
@@ -884,76 +993,9 @@ partial class MainForm : Form
         lastInfoPc = pc;
         lastInfo = i;
         if (btnCopyInfo != null) btnCopyInfo.Visible = true;
-        rtb.Clear();
-        if (i.Up) { AddSeg("● " + pc + " онлайн", CGood); AddSeg("    " + i.Ip + "  ·  " + i.PingInfo, CDim); }
-        else AddSeg("✗ нет ответа на ping (" + i.PingInfo + ")", CBad);
-        Nl();
-        if (i.Os != null)
-        {
-            KV("ОС", i.Os + " (" + i.Build + ")");
-            if (!string.IsNullOrEmpty(i.User)) KV("Пользователь", i.User);
-            if (i.Boot.HasValue) KV("Аптайм", Uptime(i.Boot.Value));
-            Nl();
-            if (i.Cpu >= 0)
-            {
-                AddSeg("CPU: ", CDim);
-                AddSeg(i.Cpu + "%", i.Cpu >= 90 ? CBad : (i.Cpu >= 75 ? CWarn : CFg));
-                if (i.CpuTemp.HasValue) AddSeg(" (" + i.CpuTemp.Value.ToString("0") + " °C)", TempColor(i.CpuTemp.Value));
-                AddSeg("     ", CFg);
-            }
-            else if (i.CpuTemp.HasValue)
-            {
-                AddSeg("ЦП: ", CDim);
-                AddSeg(i.CpuTemp.Value.ToString("0") + " °C     ", TempColor(i.CpuTemp.Value));
-            }
-            if (i.RamTotalMb > 0) KV("RAM", ((i.RamTotalMb - i.RamFreeMb) / 1024.0).ToString("0.0") + " / " + (i.RamTotalMb / 1024.0).ToString("0.0") + " ГБ");
-            if (i.DiskTotalGb > 0) KV("Диск C:", "свободно " + i.DiskFreeGb.ToString("0") + " из " + i.DiskTotalGb.ToString("0") + " ГБ");
-            if (i.Mac != null) KV("MAC", i.Mac);
-            Nl();
-        }
-        AddSeg(i.Port ? "✓ RDP 3389 доступен" : "✗ порт 3389 закрыт", i.Port ? CGood : CBad);
-        AddSeg("     ", CFg);
-        if (i.WmiError == null) AddSeg("✓ WMI (админ)", CGood);
-        else AddSeg("✗ WMI: " + i.WmiError, CBad);
-        if (!string.IsNullOrEmpty(i.DiskHealth))
-        {
-            AddSeg("     ", CFg);
-            Color dc = i.DiskHealthSev == 2 ? CBad : (i.DiskHealthSev == 1 ? CWarn : CGood);
-            string dp = i.DiskHealthSev == 2 ? "✗ Диски: " : (i.DiskHealthSev == 1 ? "⚠ Диски: " : "✓ Диски: ");
-            AddSeg(dp + i.DiskHealth, dc);
-        }
-        Nl();
-        if (w7)
-        {
-            if (mode == 0 && i.Build > 0) AddSeg("• Сборка " + i.Build + " (ниже 8.1): shadow недоступен, используется удалённый помощник", CWarn);
-            else AddSeg("• Режим: удалённый помощник (msra). Нужно согласие пользователя", CWarn);
-        }
-        else if (i.Shadow.HasValue)
-        {
-            int v = i.Shadow.Value;
-            bool needConsent = (v == 1 || v == 3);
-            string t;
-            Color c = CGood;
-            switch (v)
-            {
-                case 0: t = "✗ Shadow запрещён политикой (0). Действия → Питание и обслуживание → Включить Shadow"; c = CBad; break;
-                case 1: t = "• Shadow: управление с согласием пользователя"; c = CWarn; break;
-                case 2: t = "✓ Shadow: управление без согласия"; break;
-                case 3: t = "• Shadow: только просмотр, с согласием"; c = CWarn; break;
-                case 4: t = "✓ Shadow: только просмотр без согласия"; break;
-                default: t = "Shadow: значение политики " + v; c = CDim; break;
-            }
-            AddSeg(t, c);
-            if (needConsent && chkNoConsent.Checked) AddSeg("  (согласие всё равно запросят)", CWarn);
-        }
-        else if (i.WmiError == null)
-            AddSeg("• Политика Shadow не задана (по умолчанию: управление с согласием)", CDim);
         string note;
-        if (notes.TryGetValue(pc.ToUpperInvariant(), out note) && note.Length > 0)
-        {
-            Nl();
-            AddSeg("✎ " + note, CWarn);
-        }
+        notes.TryGetValue(pc.ToUpperInvariant(), out note);
+        summaryPanel.SetData(pc, i, w7, mode, chkNoConsent.Checked, note);
     }
 
     void Find()
@@ -965,10 +1007,13 @@ partial class MainForm : Form
         btnFind.Enabled = false;
         btnFind.Text = "Поиск...";
         list.Items.Clear();
+        lblSessCount.Text = "";
+        lblListEmpty.Text = "Ищу сессии на " + pc + " ...";
+        lblListEmpty.Visible = true;
         detWin7 = false;
         UpdateButtons();
-        rtb.Clear();
-        AddSeg("Проверяю " + pc + " ...", CDim);
+        summaryPanel.SetLoading(pc);
+        if (btnCopyInfo != null) btnCopyInfo.Visible = false;
         SetStatus("Проверяю " + pc + " ...", CDim);
         new Thread(delegate()
         {
@@ -1024,13 +1069,24 @@ partial class MainForm : Form
                     }
                     list.EndUpdate();
                     if (w7)
+                    {
+                        lblSessCount.Text = "";
+                        lblListEmpty.Text = "Режим Win7: список сессий не требуется — нажмите «Предложить помощь»";
+                        lblListEmpty.Visible = true;
                         SetStatus("Win7: нажмите «Предложить помощь» (удалённый помощник)", CWarn);
+                    }
                     else if (found.Count == 0)
                     {
-                        SetStatus(FormatQueryError(output, qCode), CBad);
+                        string qErr = FormatQueryError(output, qCode);
+                        lblSessCount.Text = "0";
+                        lblListEmpty.Text = qErr;
+                        lblListEmpty.Visible = true;
+                        SetStatus(qErr, CBad);
                     }
                     else
                     {
+                        lblSessCount.Text = "(" + found.Count + ")";
+                        lblListEmpty.Visible = false;
                         int pick = 0;
                         for (int i = 0; i < list.Items.Count; i++)
                             if ((bool)list.Items[i].Tag) { pick = i; break; }

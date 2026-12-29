@@ -8,11 +8,12 @@ using System.Windows.Forms;
 
 partial class MainForm
 {
-    // ---------- тема и общие шрифты ----------
-    public static Color CBg, CPanel, CField, CFg, CDim, CAlt, CTool, CToolHover, CBorder, CDisabledBg, CRowLine;
-    public static Color CAccent, CAccentDark, CGood, CGoodBtn, CBad, CWarn;
+    // ---------- единая дизайн-система: палитра и типографика ----------
+    public static Color CBg, CSidebar, CSideHover, CPanel, CField, CFg, CDim, CMuted, CAlt, CTool, CToolHover, CBorder, CBorderSubtle, CDisabledBg, CRowLine;
+    public static Color CAccent, CAccentDark, CAccentMuted, CGood, CGoodBtn, CBad, CWarn;
     public static bool Dark = true;
 
+    public static Font FSmall, FHead, FBody, FTitleSm, FTreeGroup, FMenu, FSearch, FMono, FBtn;
     static Font fSmall, fHead, fTreeGroup, fMenu, fSearch, fMono, fBtn;
     static ImageList lvRowHeightImg;
     static ToolStripProfessionalRenderer menuRenderer;
@@ -22,19 +23,9 @@ partial class MainForm
     [DllImport("user32.dll")]
     static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
     const int EM_SETCUEBANNER = 0x1501;
-    const int TVM_SETEXTENDEDSTYLE = 0x112C;
-    const int TVS_EX_DOUBLEBUFFER = 0x0004;
-
-    static void EnableTreeDoubleBuffer(TreeView tv)
-    {
-        if (tv == null) return;
-        EventHandler apply = delegate
-        {
-            try { if (tv.IsHandleCreated) SendMessage(tv.Handle, TVM_SETEXTENDEDSTYLE, (IntPtr)TVS_EX_DOUBLEBUFFER, (IntPtr)TVS_EX_DOUBLEBUFFER); } catch { }
-        };
-        if (tv.IsHandleCreated) apply(tv, EventArgs.Empty);
-        else tv.HandleCreated += apply;
-    }
+    const int EM_SETMARGINS = 0x00D3;
+    const int EC_LEFTMARGIN = 0x0001;
+    const int EC_RIGHTMARGIN = 0x0002;
 
     static void SetPlaceholder(TextBox tb, string text)
     {
@@ -47,17 +38,35 @@ partial class MainForm
         else tb.HandleCreated += apply;
     }
 
+    static void SetTextBoxPadding(TextBox tb, int px)
+    {
+        if (tb == null) return;
+        EventHandler apply = delegate
+        {
+            try
+            {
+                if (tb.IsHandleCreated)
+                    SendMessage(tb.Handle, EM_SETMARGINS, (IntPtr)(EC_LEFTMARGIN | EC_RIGHTMARGIN), (IntPtr)((px << 16) | px));
+            }
+            catch { }
+        };
+        if (tb.IsHandleCreated) apply(tb, EventArgs.Empty);
+        else tb.HandleCreated += apply;
+    }
+
     static void EnsureFonts()
     {
         if (fSmall != null) return;
-        fSmall = new Font("Segoe UI", 8.8f);
-        fHead = new Font("Segoe UI Semibold", 8.8f);
-        fTreeGroup = new Font("Segoe UI Semibold", 9.8f);
-        fMenu = new Font("Segoe UI", 9.5f);
-        fSearch = new Font("Segoe UI", 10.5f);
-        fBtn = new Font("Segoe UI Semibold", 9.2f);
-        fMono = new Font("Consolas", 9.5f);
-        lvRowHeightImg = new ImageList { ImageSize = new Size(1, 26) };
+        fSmall = FSmall = new Font("Segoe UI", 8.6f);
+        fHead = FHead = new Font("Segoe UI Semibold", 8.8f);
+        FBody = new Font("Segoe UI", 9.5f);
+        FTitleSm = new Font("Segoe UI Semibold", 11.5f);
+        fTreeGroup = FTreeGroup = new Font("Segoe UI Semibold", 9.0f);
+        fMenu = FMenu = new Font("Segoe UI", 9.3f);
+        fSearch = FSearch = new Font("Segoe UI", 10.0f);
+        fBtn = FBtn = new Font("Segoe UI Semibold", 9.0f);
+        fMono = FMono = new Font("Consolas", 9.4f);
+        lvRowHeightImg = new ImageList { ImageSize = new Size(1, 28) };
         menuRenderer = new ToolStripProfessionalRenderer(new ThemeColors());
     }
 
@@ -66,45 +75,55 @@ partial class MainForm
         Dark = dark;
         if (dark)
         {
-            CBg = Color.FromArgb(20, 22, 29);
-            CPanel = Color.FromArgb(29, 32, 42);
-            CField = Color.FromArgb(37, 41, 54);
-            CAlt = Color.FromArgb(33, 37, 48);
-            CFg = Color.FromArgb(236, 239, 246);
-            CDim = Color.FromArgb(142, 150, 170);
-            CTool = Color.FromArgb(46, 51, 67);
-            CToolHover = Color.FromArgb(60, 67, 88);
-            CBorder = Color.FromArgb(52, 58, 76);
-            CDisabledBg = Color.FromArgb(33, 36, 46);
-            CRowLine = Color.FromArgb(40, 44, 58);
+            CBg = Color.FromArgb(17, 19, 24);           // #111318 canvas
+            CSidebar = Color.FromArgb(22, 25, 32);      // #161920 left rail
+            CSideHover = Color.FromArgb(32, 37, 48);    // #202530 hover
+            CPanel = Color.FromArgb(27, 31, 39);        // #1B1F27 surface/card
+            CField = Color.FromArgb(34, 39, 50);        // #222732 input/chip
+            CAlt = Color.FromArgb(30, 34, 43);          // #1E222B zebra row
+            CFg = Color.FromArgb(236, 239, 244);        // #ECEFF4 primary text
+            CDim = Color.FromArgb(139, 148, 168);       // #8B94A8 secondary text
+            CMuted = Color.FromArgb(92, 101, 120);      // #5C6578 muted/disabled
+            CTool = Color.FromArgb(38, 43, 55);         // #262B37 subtle btn
+            CToolHover = Color.FromArgb(49, 56, 72);    // #313848 subtle hover
+            CBorder = Color.FromArgb(46, 53, 68);       // #2E3544 hairline border
+            CBorderSubtle = Color.FromArgb(37, 42, 54); // #252A36 inner hairline
+            CDisabledBg = Color.FromArgb(28, 32, 41);
+            CRowLine = Color.FromArgb(35, 40, 51);
 
-            CAccent = Color.FromArgb(78, 140, 255);
-            CAccentDark = Color.FromArgb(52, 106, 212);
-            CGood = Color.FromArgb(72, 206, 130);
-            CGoodBtn = Color.FromArgb(44, 168, 102);
-            CBad = Color.FromArgb(234, 92, 100);
-            CWarn = Color.FromArgb(242, 182, 74);
+            CAccent = Color.FromArgb(76, 141, 255);     // #4C8DFF
+            CAccentDark = Color.FromArgb(45, 92, 186);
+            CAccentMuted = Color.FromArgb(30, 47, 77);  // #1E2F4D selection
+            CGood = Color.FromArgb(52, 199, 123);       // #34C77B
+            CGoodBtn = Color.FromArgb(34, 158, 96);     // #229E60
+            CBad = Color.FromArgb(229, 83, 91);         // #E5535B
+            CWarn = Color.FromArgb(229, 169, 60);       // #E5A93C
         }
         else
         {
-            CBg = Color.FromArgb(241, 244, 249);
-            CPanel = Color.FromArgb(255, 255, 255);
-            CField = Color.FromArgb(246, 248, 252);
-            CAlt = Color.FromArgb(248, 249, 253);
-            CFg = Color.FromArgb(26, 30, 40);
-            CDim = Color.FromArgb(104, 112, 134);
-            CTool = Color.FromArgb(230, 235, 245);
-            CToolHover = Color.FromArgb(215, 223, 238);
-            CBorder = Color.FromArgb(218, 224, 236);
-            CDisabledBg = Color.FromArgb(236, 239, 246);
+            CBg = Color.FromArgb(245, 246, 249);        // #F5F6F9 canvas
+            CSidebar = Color.FromArgb(237, 240, 245);   // #EDF0F5 left rail
+            CSideHover = Color.FromArgb(226, 231, 240);
+            CPanel = Color.FromArgb(255, 255, 255);     // #FFFFFF surface/card
+            CField = Color.FromArgb(248, 249, 252);     // #F8F9FC input/chip
+            CAlt = Color.FromArgb(249, 250, 253);
+            CFg = Color.FromArgb(23, 26, 33);           // #171A21 primary text
+            CDim = Color.FromArgb(91, 100, 118);        // #5B6476 secondary text
+            CMuted = Color.FromArgb(148, 156, 174);     // #949CAE muted
+            CTool = Color.FromArgb(236, 240, 247);
+            CToolHover = Color.FromArgb(224, 230, 241);
+            CBorder = Color.FromArgb(216, 222, 233);    // #D8DEE9 hairline
+            CBorderSubtle = Color.FromArgb(230, 234, 242);
+            CDisabledBg = Color.FromArgb(238, 241, 246);
             CRowLine = Color.FromArgb(236, 239, 246);
 
-            CAccent = Color.FromArgb(47, 111, 237);
-            CAccentDark = Color.FromArgb(35, 89, 198);
-            CGood = Color.FromArgb(24, 148, 80);
-            CGoodBtn = Color.FromArgb(28, 152, 84);
-            CBad = Color.FromArgb(214, 58, 66);
-            CWarn = Color.FromArgb(196, 122, 0);
+            CAccent = Color.FromArgb(37, 99, 235);      // #2563EB
+            CAccentDark = Color.FromArgb(29, 78, 216);
+            CAccentMuted = Color.FromArgb(226, 236, 255);
+            CGood = Color.FromArgb(22, 163, 74);
+            CGoodBtn = Color.FromArgb(22, 148, 76);
+            CBad = Color.FromArgb(220, 38, 38);
+            CWarn = Color.FromArgb(217, 119, 6);
         }
     }
 
@@ -122,17 +141,33 @@ partial class MainForm
     // ---------- фабрики UI ----------
     Button MakeButton(string text, Color c, Color fore)
     {
-        bool subtle = (c == CTool || c == CField);
+        bool subtle = (c == CTool || c == CField || c == CPanel || c == CSidebar);
         var b = new RoundedButton
         {
             Text = text,
             BaseColor = c,
             BaseFore = fore,
-            HoverColor = subtle ? CToolHover : (Dark ? ControlPaint.Light(c, 0.14f) : ControlPaint.Dark(c, 0.08f)),
+            HoverColor = subtle ? CToolHover : (Dark ? ControlPaint.Light(c, 0.12f) : ControlPaint.Dark(c, 0.08f)),
             DownColor = ControlPaint.Dark(c, 0.12f),
             BorderColor = subtle ? CBorder : Color.Transparent,
-            CornerRadius = 6,
+            CornerRadius = 5,
             Font = fBtn
+        };
+        return b;
+    }
+
+    Button MakeSubtleDangerButton(string text)
+    {
+        var b = new RoundedButton
+        {
+            Text = text,
+            BaseColor = CTool,
+            BaseFore = CBad,
+            HoverColor = Dark ? Color.FromArgb(62, 34, 40) : Color.FromArgb(254, 226, 226),
+            DownColor = Dark ? Color.FromArgb(80, 36, 42) : Color.FromArgb(252, 205, 205),
+            BorderColor = Dark ? Color.FromArgb(90, 48, 54) : Color.FromArgb(248, 180, 180),
+            CornerRadius = 5,
+            Font = fSmall
         };
         return b;
     }
@@ -142,7 +177,7 @@ partial class MainForm
         var b = MakeButton(text, CTool, CFg);
         b.Font = fSmall;
         b.Dock = DockStyle.Fill;
-        b.Margin = new Padding(0, 0, 6, 0);
+        b.Margin = new Padding(0, 0, 5, 0);
         b.AutoEllipsis = true;
         b.Click += click;
         return b;
@@ -221,6 +256,7 @@ partial class MainForm
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
         };
         SetPlaceholder(tb, "Фильтр...");
+        SetTextBoxPadding(tb, 6);
         return tb;
     }
 
@@ -375,15 +411,19 @@ partial class MainForm
     {
         var lv = (ListView)s;
         bool sel = e.Item.Selected;
-        Color back = sel ? CAccentDark : (e.ItemIndex % 2 == 0 ? CPanel : CAlt);
+        Color back = sel ? CAccentMuted : (e.ItemIndex % 2 == 0 ? CPanel : CAlt);
         using (var br = new SolidBrush(back)) e.Graphics.FillRectangle(br, e.Bounds);
+        if (sel && e.ColumnIndex == 0)
+            using (var bar = new SolidBrush(CAccent))
+                e.Graphics.FillRectangle(bar, e.Bounds.X, e.Bounds.Y + 3, 2, e.Bounds.Height - 6);
         if (!sel)
             using (var pen = new Pen(CRowLine, 1f))
                 e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-        Color fore = sel ? Color.White : CFg;
-        if (e.Item.Tag is Color) fore = sel ? Color.White : (Color)e.Item.Tag;
-        else if (lv == list && e.ColumnIndex == 2 && e.Item.Tag is bool && (bool)e.Item.Tag) fore = sel ? Color.White : CGood;
-        else if (lv == list && e.ColumnIndex == 2 && !sel) fore = CDim;
+        Color fore = CFg;
+        if (e.Item.Tag is Color) fore = (Color)e.Item.Tag;
+        else if (lv == list && e.ColumnIndex == 2 && e.Item.Tag is bool && (bool)e.Item.Tag) fore = CGood;
+        else if (lv == list && e.ColumnIndex == 2) fore = CDim;
+        else if (lv == list && (e.ColumnIndex == 0 || e.ColumnIndex == 3 || e.ColumnIndex == 4)) fore = CDim;
         var r = new Rectangle(e.Bounds.X + 10, e.Bounds.Y, e.Bounds.Width - 12, e.Bounds.Height);
         TextRenderer.DrawText(e.Graphics, e.SubItem.Text, lv.Font, r, fore,
             TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -392,7 +432,7 @@ partial class MainForm
     void FitColumns()
     {
         int w = list.ClientSize.Width;
-        int id = 60, state = 100, idle = 108, sess = 110;
+        int id = 56, state = 104, idle = 104, sess = 116;
         int user = Math.Max(110, w - id - state - idle - sess);
         list.Columns[0].Width = id;
         list.Columns[1].Width = user;
@@ -403,25 +443,29 @@ partial class MainForm
 
     string Prompt(string title, string label, string[] choices, string initial, string okText)
     {
-        using (var f = MakeDlg(title, 450, 168, 450, 168))
+        using (var f = MakeDlg(title, 456, 170, 456, 170))
         {
             f.FormBorderStyle = FormBorderStyle.FixedDialog;
             f.MaximizeBox = false; f.MinimizeBox = false;
-            var l = new Label { Text = label, AutoSize = false, Size = new Size(410, 22), Location = new Point(20, 16), ForeColor = CDim, Font = fSmall };
+            var l = new Label { Text = label, AutoSize = false, Size = new Size(416, 22), Location = new Point(20, 16), ForeColor = CDim, Font = fSmall };
             Control input;
             if (choices != null)
             {
-                var cb = new ComboBox { Location = new Point(20, 44), Size = new Size(410, 28), BackColor = CField, ForeColor = CFg, FlatStyle = FlatStyle.Flat };
+                var cb = new ComboBox { Location = new Point(20, 44), Size = new Size(416, 28), BackColor = CField, ForeColor = CFg, FlatStyle = FlatStyle.Flat };
                 cb.Items.AddRange(choices);
                 cb.Text = initial;
                 input = cb;
             }
             else
-                input = new TextBox { Location = new Point(20, 44), Size = new Size(410, 28), BackColor = CField, ForeColor = CFg, BorderStyle = BorderStyle.FixedSingle, Text = initial };
+            {
+                var tb = new TextBox { Location = new Point(20, 44), Size = new Size(416, 28), BackColor = CField, ForeColor = CFg, BorderStyle = BorderStyle.FixedSingle, Text = initial };
+                SetTextBoxPadding(tb, 6);
+                input = tb;
+            }
             var ok = MakeButton(okText, CAccent, Color.White);
-            ok.Location = new Point(300, 110); ok.Size = new Size(130, 36); ok.DialogResult = DialogResult.OK;
+            ok.Location = new Point(306, 112); ok.Size = new Size(130, 36); ok.DialogResult = DialogResult.OK;
             var cancel = MakeButton("Отмена", CTool, CFg);
-            cancel.Location = new Point(200, 110); cancel.Size = new Size(92, 36); cancel.DialogResult = DialogResult.Cancel;
+            cancel.Location = new Point(206, 112); cancel.Size = new Size(92, 36); cancel.DialogResult = DialogResult.Cancel;
             f.Controls.AddRange(new Control[] { l, input, ok, cancel });
             f.AcceptButton = ok; f.CancelButton = cancel;
             return f.ShowDialog(this) == DialogResult.OK ? input.Text : null;
