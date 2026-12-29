@@ -39,7 +39,8 @@ partial class MainForm
 
     static HttpWebRequest GhRequest(string url)
     {
-        try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)768 | SecurityProtocolType.Tls; } catch { }
+        try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)12288; }
+        catch { try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; } catch { } }
         var rq = (HttpWebRequest)WebRequest.Create(url);
         rq.UserAgent = "ShadowRDP-updater/" + AppVersionText;
         rq.Timeout = 20000; rq.ReadWriteTimeout = 60000;
@@ -265,14 +266,17 @@ partial class MainForm
         string myPath = LongPath(exe);
         foreach (var p in Process.GetProcessesByName("ShadowRDP"))
         {
-            if (p.Id == me) continue;
-            try
+            using (p)
             {
-                string pPath = LongPath(p.MainModule.FileName);
-                if (!string.Equals(pPath, myPath, StringComparison.OrdinalIgnoreCase)) continue;
-                if (!p.CloseMainWindow() || !p.WaitForExit(2000)) p.Kill();
+                if (p.Id == me) continue;
+                try
+                {
+                    string pPath = LongPath(p.MainModule.FileName);
+                    if (!string.Equals(pPath, myPath, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!p.CloseMainWindow() || !p.WaitForExit(2000)) p.Kill();
+                }
+                catch { }
             }
-            catch { }
         }
         try { File.Delete(ShortcutPath(false)); } catch { }
         try { File.Delete(ShortcutPath(true)); } catch { }
@@ -282,17 +286,20 @@ partial class MainForm
         MessageBox.Show("Shadow RDP удалён.", "Shadow RDP", MessageBoxButtons.OK, MessageBoxIcon.Information);
         try
         {
-            string exeQ = "\"" + exe + "\"";
-            string oldQ = "\"" + exe + ".old\"";
-            string dirQ = "\"" + dir + "\"";
-            var psi = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 4 >nul & del /f /q " + exeQ + " " + oldQ + " 2>nul & rmdir " + dirQ + " 2>nul")
+            if (!Regex.IsMatch(exe, "[&|<>^%\"]") && !Regex.IsMatch(dir, "[&|<>^%\"]"))
             {
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                WorkingDirectory = Path.GetTempPath()
-            };
-            Process.Start(psi);
+                string exeQ = "\"" + exe + "\"";
+                string oldQ = "\"" + exe + ".old\"";
+                string dirQ = "\"" + dir + "\"";
+                var psi = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 4 >nul & del /f /q " + exeQ + " " + oldQ + " 2>nul & rmdir " + dirQ + " 2>nul")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    WorkingDirectory = Path.GetTempPath()
+                };
+                Process.Start(psi);
+            }
         }
         catch { }
     }

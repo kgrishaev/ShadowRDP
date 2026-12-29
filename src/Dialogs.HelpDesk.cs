@@ -53,6 +53,13 @@ partial class MainForm
         {
             Clipboard.SetText(FormatPcSummary(lastInfoPc, lastInfo));
             SetStatus("Сводка по " + lastInfoPc + " скопирована в буфер обмена", CGood);
+            if (btnCopyInfo != null)
+            {
+                btnCopyInfo.Text = "✓ Скопировано";
+                var t = new System.Windows.Forms.Timer { Interval = 1600 };
+                t.Tick += delegate { t.Stop(); t.Dispose(); if (!IsDisposed && btnCopyInfo != null) btnCopyInfo.Text = "Копировать"; };
+                t.Start();
+            }
         }
         catch (Exception ex) { SetStatus("Не удалось скопировать: " + ex.Message, CBad); }
     }
@@ -108,7 +115,7 @@ partial class MainForm
         var btnFindAd = MakeButton("Найти", CAccent, Color.White);
         btnFindAd.Location = new Point(630, 30); btnFindAd.Size = new Size(114, 32); btnFindAd.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
-        var lv = MakeListView();
+        var lv = MakeListView(false);
         var lvCard = WrapList(lv, new Point(16, 72), new Size(728, 424), AnchorAll);
         lv.Columns.Add("Поле", 210); lv.Columns.Add("Значение", 500);
 
@@ -147,10 +154,10 @@ partial class MainForm
                 try
                 {
                     string rootPath;
-                    using (var rootDse = new DirectoryEntry("LDAP://RootDSE"))
+                    using (var rootDse = CreateDirectoryEntry("LDAP://RootDSE"))
                         rootPath = "LDAP://" + Convert.ToString(rootDse.Properties["defaultNamingContext"][0]);
                     string esc = EscapeLdap(q);
-                    using (var root = new DirectoryEntry(rootPath))
+                    using (var root = CreateDirectoryEntry(rootPath))
                     using (var ds = new DirectorySearcher(root))
                     {
                         ds.Filter = "(&(objectCategory=person)(objectClass=user)(|(sAMAccountName=" + esc + ")(userPrincipalName=" + esc + ")(displayName=*" + esc + "*)))";
@@ -282,7 +289,7 @@ partial class MainForm
                 string err = "";
                 try
                 {
-                    using (var de = new DirectoryEntry("LDAP://" + dnCopy))
+                    using (var de = CreateDirectoryEntry("LDAP://" + dnCopy))
                     {
                         fn(de);
                         de.CommitChanges();
@@ -516,31 +523,36 @@ partial class MainForm
     {
         try
         {
-            Directory.CreateDirectory(Dir);
             var lines = new List<string>(list.Count);
             foreach (var s in list) lines.Add(s.Name.Replace("|", " ") + "|" + s.Command.Replace("\r", " ").Replace("\n", " "));
-            File.WriteAllLines(ScriptsFile, lines.ToArray(), Encoding.UTF8);
+            WriteAllLinesAtomic(ScriptsFile, lines.ToArray());
         }
         catch { }
     }
 
-    // Запуск команды на удалённом ПК через Win32_Process.Create с возвратом вывода (через временный файл в C:\Windows\Temp)
+    // Запуск команды на удалённом ПК через временный .cmd-файл (безопасно для скобок, кавычек и пайплайнов)
     static string RemoteCmdWithOutput(string pc, string cmd, int waitMs, out string output)
     {
         output = "";
-        string tag = "srdp_" + Guid.NewGuid().ToString("N").Substring(0, 10) + ".txt";
-        string localOut = @"C:\Windows\Temp\" + tag;
+        string id = "srdp_" + Guid.NewGuid().ToString("N").Substring(0, 10);
+        string localCmd = @"C:\Windows\Temp\" + id + ".cmd";
+        string localOut = @"C:\Windows\Temp\" + id + ".txt";
+        string uncCmd = Unc(pc, localCmd);
         string uncOut = Unc(pc, localOut);
+        bool finished = false;
         try
         {
-            EnsureConn(pc);
+            string cerr = EnsureConn(pc);
+            if (cerr.Length > 0) return cerr;
+            var oem = Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+            File.WriteAllText(uncCmd, "@echo off\r\n" + cmd + "\r\n", oem);
             uint pid = 0;
             var sc = Scope(pc, @"root\cimv2");
             sc.Connect();
             using (var mc = new ManagementClass(sc, new ManagementPath("Win32_Process"), null))
             using (var p = mc.GetMethodParameters("Create"))
             {
-                p["CommandLine"] = "cmd.exe /c (" + cmd + ") > \"" + localOut + "\" 2>&1";
+                p["CommandLine"] = "cmd.exe /c \"\"" + localCmd + "\" > \"" + localOut + "\" 2>&1\"";
                 using (var r = mc.InvokeMethod("Create", p, null))
                 {
                     uint rv = Convert.ToUInt32(r["ReturnValue"]);
@@ -553,23 +565,30 @@ partial class MainForm
             {
                 bool alive = false;
                 WmiEach(sc, "SELECT ProcessId FROM Win32_Process WHERE ProcessId=" + pid, delegate(ManagementObject o) { alive = true; return false; });
-                if (!alive) break;
+                if (!alive) { finished = true; break; }
                 Thread.Sleep(500);
             }
+            if (pid == 0) finished = true;
             if (File.Exists(uncOut))
             {
                 byte[] bytes = File.ReadAllBytes(uncOut);
-                var oem = Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
                 output = oem.GetString(bytes).Trim();
-                try { File.Delete(uncOut); } catch { }
             }
-            else if (sw.ElapsedMilliseconds >= waitMs)
+            if (!finished && sw.ElapsedMilliseconds >= waitMs)
             {
                 return "команда запущена и всё ещё выполняется (превышено ожидание " + (waitMs / 1000) + " с)";
             }
             return "";
         }
         catch (Exception ex) { return ShortErr(ex); }
+        finally
+        {
+            if (finished)
+            {
+                try { if (File.Exists(uncOut)) File.Delete(uncOut); } catch { }
+                try { if (File.Exists(uncCmd)) File.Delete(uncCmd); } catch { }
+            }
+        }
     }
 
     void ShowScripts()

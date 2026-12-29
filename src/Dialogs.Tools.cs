@@ -14,6 +14,8 @@ class PingChartPanel : Panel
 {
     public readonly List<int> Samples = new List<int>(); // >=0 мс, -1 = потеря пакета
     public int MaxSamples = 60;
+    static readonly Font AxisFont = new Font("Segoe UI", 8f);
+    static readonly Font EmptyFont = new Font("Segoe UI", 9.5f);
 
     public PingChartPanel()
     {
@@ -50,23 +52,21 @@ class PingChartPanel : Panel
 
         // Горизонтальная сетка
         using (var gridPen = new Pen(MainForm.CRowLine, 1f))
-        using (var font = new Font("Segoe UI", 8f))
         {
             for (int i = 0; i <= 4; i++)
             {
                 int y = padT + h - (int)(h * i / 4.0);
                 g.DrawLine(gridPen, padL, y, padL + w, y);
                 int val = (int)(maxMs * i / 4.0);
-                TextRenderer.DrawText(g, val + " мс", font, new Rectangle(0, y - 8, padL - 4, 16), MainForm.CDim,
+                TextRenderer.DrawText(g, val + " мс", AxisFont, new Rectangle(0, y - 8, padL - 4, 16), MainForm.CDim,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
             }
         }
 
         if (Samples.Count == 0)
         {
-            using (var font = new Font("Segoe UI", 9.5f))
-                TextRenderer.DrawText(g, "Ожидание первых пакетов...", font, new Rectangle(padL, padT, w, h), MainForm.CDim,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, "Ожидание первых пакетов...", EmptyFont, new Rectangle(padL, padT, w, h), MainForm.CDim,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }
 
@@ -342,7 +342,7 @@ partial class MainForm
                 {
                     try
                     {
-                        var doc = new System.Xml.XmlDocument();
+                        var doc = new System.Xml.XmlDocument { XmlResolver = null };
                         doc.LoadXml("<Events>" + outp + "</Events>");
                         foreach (System.Xml.XmlNode ev in doc.SelectNodes("//*[local-name()='Event']"))
                         {
@@ -589,7 +589,7 @@ partial class MainForm
     {
         string pc = GetPc(); if (pc == null) return;
         var f = MakeDlg("Безопасность и устройства: " + pc, 800, 590, 620, 420);
-        var lv = MakeListView();
+        var lv = MakeListView(false);
         var lvCard = WrapList(lv, new Point(16, 16), new Size(768, 502), AnchorAll);
         lv.Columns.Add("Компонент", 250); lv.Columns.Add("Подробности", 370); lv.Columns.Add("Состояние", 130);
         var btnRef = MakeButton("Обновить", CTool, CFg);

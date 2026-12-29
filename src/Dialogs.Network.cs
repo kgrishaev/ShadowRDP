@@ -549,7 +549,7 @@ partial class MainForm
         string pc = GetPc(); if (pc == null) return;
         var f = MakeDlg("Локальные администраторы: " + pc, 680, 510, 560, 360);
         var lblI = new Label { Text = "Загрузка ...", ForeColor = CDim, AutoSize = true, Location = new Point(16, 12), Font = fSmall };
-        var lv = MakeListView();
+        var lv = MakeListView(false);
         var lvCard = WrapList(lv, new Point(16, 36), new Size(648, 356), AnchorAll);
         lv.Columns.Add("Учётная запись", 350); lv.Columns.Add("Тип", 210);
         var btnAdd = MakeButton("Добавить...", CGoodBtn, Color.White);
@@ -1011,6 +1011,7 @@ partial class MainForm
         {
             if (lv.SelectedItems.Count == 0) { lbl.Text = "Выберите задачу"; lbl.ForeColor = CWarn; return; }
             string name = lv.SelectedItems[0].Text;
+            if (name.IndexOf('"') >= 0) { lbl.Text = "Недопустимые символы в имени задачи"; lbl.ForeColor = CBad; return; }
             if (kind != "run-now" && kind != "enable" && MessageBox.Show(f, "Отключить задачу " + name + " на " + pc + "?", "Подтверждение", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             if (kind == "run-now" && MessageBox.Show(f, "Запустить задачу " + name + " на " + pc + " прямо сейчас?", "Подтверждение", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             foreach (var b in btns) b.Enabled = false; lbl.Text = "Выполняю ..."; lbl.ForeColor = CDim;
@@ -1087,7 +1088,7 @@ partial class MainForm
                 {
                     try
                     {
-                        var doc = new System.Xml.XmlDocument();
+                        var doc = new System.Xml.XmlDocument { XmlResolver = null };
                         doc.LoadXml("<Events>" + outp + "</Events>");
                         foreach (System.Xml.XmlNode ev in doc.SelectNodes("//*[local-name()='Event']"))
                         {

@@ -8,6 +8,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -142,17 +143,20 @@ partial class MainForm
         {
             try
             {
-                for (int i = 0; i < 100; i++)
+                using (p)
                 {
-                    try
+                    for (int i = 0; i < 100; i++)
                     {
-                        if (p.HasExited) return;
-                        IntPtr h = p.MainWindowHandle;
-                        if (h != IntPtr.Zero) { ShowWindow(h, SW_MAXIMIZE); return; }
-                        p.Refresh();
+                        try
+                        {
+                            if (p.HasExited) return;
+                            IntPtr h = p.MainWindowHandle;
+                            if (h != IntPtr.Zero) { ShowWindow(h, SW_MAXIMIZE); return; }
+                            p.Refresh();
+                        }
+                        catch { return; }
+                        Thread.Sleep(150);
                     }
-                    catch { return; }
-                    Thread.Sleep(150);
                 }
             }
             catch { }
@@ -176,9 +180,47 @@ partial class MainForm
         return (s ?? "").Replace("\"", "'").Replace("\r", " ").Replace("\n", " ").Trim().TrimEnd('\\');
     }
 
-    // ---------- учётная запись в памяти ----------
-    static string credUser, credPass;
+    // ---------- учётная запись в памяти (SecureString) ----------
+    static string credUser;
+    static SecureString credPass;
     static readonly HashSet<string> credConn = new HashSet<string>();
+
+    static void SetCred(string user, string pass)
+    {
+        if (credPass != null) { credPass.Dispose(); credPass = null; }
+        credUser = user;
+        if (pass != null)
+        {
+            var ss = new SecureString();
+            foreach (char ch in pass) ss.AppendChar(ch);
+            ss.MakeReadOnly();
+            credPass = ss;
+        }
+    }
+
+    static T WithCredPass<T>(Func<string, T> fn)
+    {
+        if (credPass == null) return fn(null);
+        IntPtr ptr = IntPtr.Zero;
+        try
+        {
+            ptr = Marshal.SecureStringToGlobalAllocUnicode(credPass);
+            return fn(Marshal.PtrToStringUni(ptr));
+        }
+        finally
+        {
+            if (ptr != IntPtr.Zero) Marshal.ZeroFreeGlobalAllocUnicode(ptr);
+        }
+    }
+
+    static System.DirectoryServices.DirectoryEntry CreateDirectoryEntry(string path)
+    {
+        if (credUser == null) return new System.DirectoryServices.DirectoryEntry(path);
+        return WithCredPass(delegate(string pw)
+        {
+            return new System.DirectoryServices.DirectoryEntry(path, credUser, pw);
+        });
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct NETRESOURCE { public int dwScope, dwType, dwDisplayType, dwUsage; public string lpLocalName, lpRemoteName, lpComment, lpProvider; }
@@ -191,14 +233,18 @@ partial class MainForm
         string key = pc.ToLowerInvariant();
         lock (credConn) { if (credConn.Contains(key)) return ""; }
         string remote = "\\\\" + pc + "\\IPC$";
-        int rc = 0;
-        for (int attempt = 0; attempt < 2; attempt++)
+        int rc = WithCredPass(delegate(string pw)
         {
-            var nr = new NETRESOURCE { dwType = 0, lpRemoteName = remote };
-            rc = WNetAddConnection2(ref nr, credPass, credUser, 0);
-            if (rc == 1219 || rc == 85) { WNetCancelConnection2(remote, 0, true); continue; }
-            break;
-        }
+            int code = 0;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                var nr = new NETRESOURCE { dwType = 0, lpRemoteName = remote };
+                code = WNetAddConnection2(ref nr, pw, credUser, 0);
+                if (code == 1219 || code == 85) { WNetCancelConnection2(remote, 0, true); continue; }
+                break;
+            }
+            return code;
+        });
         if (rc != 0) return new System.ComponentModel.Win32Exception(rc).Message + " (" + rc + ")";
         lock (credConn) credConn.Add(key);
         return "";
@@ -221,7 +267,8 @@ partial class MainForm
             }
             credConn.Clear();
         }
-        credUser = null; credPass = null;
+        credUser = null;
+        if (credPass != null) { credPass.Dispose(); credPass = null; }
     }
 
     // ---------- сеть: Ping, TCP, WoL ----------
@@ -248,7 +295,10 @@ partial class MainForm
             using (var c = new TcpClient())
             {
                 var ar = c.BeginConnect(host, port, null, null);
-                if (!ar.AsyncWaitHandle.WaitOne(ms)) return false;
+                using (var wh = ar.AsyncWaitHandle)
+                {
+                    if (!wh.WaitOne(ms)) return false;
+                }
                 c.EndConnect(ar);
                 return c.Connected;
             }
@@ -291,7 +341,7 @@ partial class MainForm
     public static ManagementScope Scope(string pc, string ns)
     {
         var o = new ConnectionOptions { Timeout = TimeSpan.FromSeconds(6), Impersonation = ImpersonationLevel.Impersonate, EnablePrivileges = true };
-        if (credUser != null && !IsLocalPc(pc)) { o.Username = credUser; o.Password = credPass; }
+        if (credUser != null && !IsLocalPc(pc)) { o.Username = credUser; o.SecurePassword = credPass; }
         return new ManagementScope("\\\\" + pc + "\\" + ns, o);
     }
 
@@ -433,7 +483,7 @@ partial class MainForm
         return m;
     }
 
-    static Info Gather(string pc, bool skipWmiIfOffline)
+    static Info Gather(string pc, bool skipWmiIfOffline, bool includeSensors)
     {
         var i = new Info();
         string ip = null, pingInfo = "";
@@ -505,21 +555,24 @@ partial class MainForm
             }
             catch { }
             try { i.Shadow = GetDword(pc, PolKey, "Shadow"); } catch { }
-            try
+            if (includeSensors)
             {
-                string tSrc;
-                i.CpuTemp = ReadCpuTemp(pc, scope, out tSrc);
-                i.CpuTempSource = tSrc;
+                try
+                {
+                    string tSrc;
+                    i.CpuTemp = ReadCpuTemp(pc, scope, out tSrc);
+                    i.CpuTempSource = tSrc;
+                }
+                catch { }
+                try
+                {
+                    int sev; int? maxDT;
+                    i.DiskHealth = ReadDiskHealthSummary(pc, scope, out sev, out maxDT);
+                    i.DiskHealthSev = sev;
+                    i.MaxDiskTemp = maxDT;
+                }
+                catch { }
             }
-            catch { }
-            try
-            {
-                int sev; int? maxDT;
-                i.DiskHealth = ReadDiskHealthSummary(pc, scope, out sev, out maxDT);
-                i.DiskHealthSev = sev;
-                i.MaxDiskTemp = maxDT;
-            }
-            catch { }
         }
         catch (Exception ex) { i.WmiError = ShortErr(ex); }
 
@@ -536,7 +589,8 @@ partial class MainForm
         return i;
     }
 
-    static Info Gather(string pc) { return Gather(pc, false); }
+    static Info Gather(string pc, bool skipWmiIfOffline) { return Gather(pc, skipWmiIfOffline, true); }
+    static Info Gather(string pc) { return Gather(pc, false, true); }
 
     // ---------- температура ЦП и состояние дисков (мульти-источники WMI) ----------
     static Color TempColor(double t) { return t >= 85 ? CBad : (t >= 70 ? CWarn : CGood); }
@@ -714,29 +768,42 @@ partial class MainForm
             {
                 var sbOut = new StringBuilder();
                 var sbErr = new StringBuilder();
+                object sbLock = new object();
+                int closedFlag = 0;
                 p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e)
                 {
-                    if (e.Data == null) outDone.Set();
-                    else sbOut.AppendLine(e.Data);
+                    if (e.Data == null)
+                    {
+                        if (Interlocked.CompareExchange(ref closedFlag, 0, 0) == 0)
+                            try { outDone.Set(); } catch (ObjectDisposedException) { }
+                    }
+                    else lock (sbLock) sbOut.AppendLine(e.Data);
                 };
                 p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e)
                 {
-                    if (e.Data == null) errDone.Set();
-                    else sbErr.AppendLine(e.Data);
+                    if (e.Data == null)
+                    {
+                        if (Interlocked.CompareExchange(ref closedFlag, 0, 0) == 0)
+                            try { errDone.Set(); } catch (ObjectDisposedException) { }
+                    }
+                    else lock (sbLock) sbErr.AppendLine(e.Data);
                 };
                 p.BeginOutputReadLine();
                 p.BeginErrorReadLine();
                 if (!p.WaitForExit(timeoutMs))
                 {
                     try { p.Kill(); } catch { }
+                    try { p.WaitForExit(1000); } catch { }
                     outDone.Wait(1000);
                     errDone.Wait(1000);
+                    Interlocked.Exchange(ref closedFlag, 1);
                     output = "превышен таймаут ожидания (" + (timeoutMs / 1000) + " с)";
                     return -2;
                 }
                 outDone.Wait(3000);
                 errDone.Wait(3000);
-                output = sbOut.ToString() + sbErr.ToString();
+                Interlocked.Exchange(ref closedFlag, 1);
+                lock (sbLock) output = sbOut.ToString() + sbErr.ToString();
                 return p.ExitCode;
             }
         }

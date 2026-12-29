@@ -80,6 +80,29 @@ class BufferedListView : ListView
     }
 }
 
+class ListViewColumnSorter : System.Collections.IComparer
+{
+    public int Column = -1;
+    public bool Ascending = true;
+
+    public int Compare(object x, object y)
+    {
+        if (Column < 0) return 0;
+        var a = (ListViewItem)x;
+        var b = (ListViewItem)y;
+        string sa = Column < a.SubItems.Count ? (a.SubItems[Column].Text ?? "") : "";
+        string sb = Column < b.SubItems.Count ? (b.SubItems[Column].Text ?? "") : "";
+        int r;
+        double da, db;
+        if (double.TryParse(sa.Replace(" ", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.CurrentCulture, out da) &&
+            double.TryParse(sb.Replace(" ", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.CurrentCulture, out db))
+            r = da.CompareTo(db);
+        else
+            r = string.Compare(sa, sb, StringComparison.OrdinalIgnoreCase);
+        return Ascending ? r : -r;
+    }
+}
+
 static class DrawUtil
 {
     public static GraphicsPath RoundRect(RectangleF r, float radius)
@@ -124,6 +147,8 @@ class RoundedButton : Button
     protected override void OnMouseDown(MouseEventArgs mevent) { if (mevent.Button == MouseButtons.Left) { pressed = true; Invalidate(); } base.OnMouseDown(mevent); }
     protected override void OnMouseUp(MouseEventArgs mevent) { pressed = false; Invalidate(); base.OnMouseUp(mevent); }
     protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 
     Color ResolveParentBg()
     {
@@ -146,9 +171,9 @@ class RoundedButton : Button
         using (var gp = DrawUtil.RoundRect(rect, CornerRadius))
         {
             using (var br = new SolidBrush(fill)) g.FillPath(br, gp);
-            Color bdr = Enabled ? BorderColor : MainForm.CBorder;
+            Color bdr = Enabled ? (Focused ? MainForm.CAccent : BorderColor) : MainForm.CBorder;
             if (bdr != Color.Transparent)
-                using (var pen = new Pen(bdr, 1f)) g.DrawPath(pen, gp);
+                using (var pen = new Pen(bdr, Focused && Enabled ? 1.5f : 1f)) g.DrawPath(pen, gp);
         }
 
         var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;

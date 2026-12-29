@@ -26,7 +26,7 @@ partial class MainForm
         var f = MakeDlg("Процессы: " + pc, 920, 600, 680, 420);
         var lblSearch = new Label { Text = "Поиск по имени / пути", ForeColor = CDim, AutoSize = true, Location = new Point(16, 12), Font = fSmall };
         var txt = MakeSearch(new Point(16, 32), 888);
-        var lv = MakeListView();
+        var lv = MakeListView(false);
         var lvCard = WrapList(lv, new Point(16, 70), new Size(888, 464), AnchorAll);
         lv.Columns.Add("Имя", 200);
         lv.Columns.Add("PID", 70);
@@ -50,9 +50,12 @@ partial class MainForm
         int sortCol = 3; bool sortAsc = false;
         double maxMem = 1;
         int cores = 1;
+        bool coresLoaded = false;
         string err = null;
         bool busy = false;
         bool closed = false;
+        bool needSecondSample = true;
+        System.Windows.Forms.Timer once = null;
         var prevCpu = new Dictionary<uint, ulong>();
         long prevStamp = 0;
 
@@ -175,7 +178,8 @@ partial class MainForm
         };
         txt.TextChanged += delegate { render(); };
 
-        Action load = delegate
+        Action load = null;
+        load = delegate
         {
             if (busy || closed) return;
             busy = true;
@@ -186,14 +190,17 @@ partial class MainForm
                 string e2 = null;
                 long stamp = Stopwatch.GetTimestamp();
                 int cr = cores;
+                bool crLoaded = coresLoaded;
                 try
                 {
                     var scope = Scope(pc, @"root\cimv2");
-                    if (cr <= 1)
+                    if (!crLoaded)
+                    {
                         WmiEach(scope, "SELECT NumberOfLogicalProcessors FROM Win32_ComputerSystem", delegate(ManagementObject o)
                         {
-                            try { cr = Math.Max(1, Convert.ToInt32(o["NumberOfLogicalProcessors"])); } catch { }
+                            try { cr = Math.Max(1, Convert.ToInt32(o["NumberOfLogicalProcessors"])); crLoaded = true; } catch { }
                         });
+                    }
                     WmiEach(scope, "SELECT Name,ProcessId,WorkingSetSize,ThreadCount,SessionId,ExecutablePath,CreationDate,KernelModeTime,UserModeTime FROM Win32_Process", delegate(ManagementObject o)
                     {
                         var p = new ProcEntry();
@@ -219,6 +226,7 @@ partial class MainForm
                             busy = false;
                             if (closed) return;
                             cores = cr;
+                            coresLoaded = crLoaded;
                             err = e2;
                             if (e2 == null)
                             {
@@ -233,6 +241,13 @@ partial class MainForm
                                 }
                                 prevCpu = cur; prevStamp = stamp;
                                 all = list2;
+                                if (needSecondSample)
+                                {
+                                    needSecondSample = false;
+                                    once = new System.Windows.Forms.Timer { Interval = 1200 };
+                                    once.Tick += delegate { if (once != null) { once.Stop(); once.Dispose(); once = null; } if (!closed) load(); };
+                                    once.Start();
+                                }
                             }
                             render();
                         }));
@@ -245,7 +260,6 @@ partial class MainForm
         var tmr = new System.Windows.Forms.Timer { Interval = 3000 };
         tmr.Tick += delegate { if (chkAuto.Checked && !closed) load(); };
         tmr.Start();
-        System.Windows.Forms.Timer once = null;
         chkAuto.CheckedChanged += delegate { if (chkAuto.Checked) load(); };
         btnRef.Click += delegate { load(); };
 
@@ -289,13 +303,7 @@ partial class MainForm
             }) { IsBackground = true }.Start();
         };
 
-        f.Shown += delegate
-        {
-            load();
-            once = new System.Windows.Forms.Timer { Interval = 2000 };
-            once.Tick += delegate { if (once != null) { once.Stop(); once.Dispose(); once = null; } if (!closed) load(); };
-            once.Start();
-        };
+        f.Shown += delegate { load(); };
         f.FormClosed += delegate
         {
             closed = true;
@@ -500,7 +508,7 @@ partial class MainForm
                 try
                 {
                     bool found = false;
-                    WmiEach(Scope(pc, @"root\cimv2"), "SELECT * FROM Win32_Service WHERE Name='" + name.Replace("'", "\\'") + "'", delegate(ManagementObject o)
+                    WmiEach(Scope(pc, @"root\cimv2"), "SELECT * FROM Win32_Service WHERE Name='" + name.Replace("\\", "\\\\").Replace("'", "\\'") + "'", delegate(ManagementObject o)
                     {
                         found = true;
                         if (kind == "start") err = SvcErr(Convert.ToUInt32(o.InvokeMethod("StartService", null)));
@@ -553,7 +561,7 @@ partial class MainForm
         string pc = GetPc(); if (pc == null) return;
         var f = MakeDlg("Автозагрузка: " + pc, 780, 500, 620, 360);
         var note = new Label { Text = "Программы, запускаемые при входе любого пользователя (HKLM + общая папка Startup).", ForeColor = CDim, Font = fSmall, AutoSize = false, Size = new Size(748, 24), Location = new Point(16, 12), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-        var lv = MakeListView();
+        var lv = MakeListView(false);
         var lvCard = WrapList(lv, new Point(16, 42), new Size(748, 376), AnchorAll);
         lv.Columns.Add("Источник", 190); lv.Columns.Add("Имя", 170); lv.Columns.Add("Команда", 370);
         var btnDelA = MakeButton("Убрать из автозагрузки...", CBad, Color.White);
@@ -641,7 +649,7 @@ partial class MainForm
     {
         string pc = GetPc(); if (pc == null) return;
         var f = MakeDlg("Ресурсы и состояние: " + pc, 740, 590, 580, 420);
-        var lv = MakeListView();
+        var lv = MakeListView(false);
         var lvCard = WrapList(lv, new Point(16, 16), new Size(708, 502), AnchorAll);
         lv.Columns.Add("Параметр", 230); lv.Columns.Add("Значение", 340); lv.Columns.Add("Состояние", 120);
         var btnRef = MakeButton("Обновить", CTool, CFg);

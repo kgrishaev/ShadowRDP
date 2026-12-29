@@ -171,10 +171,10 @@ partial class MainForm
                         if (ou.Length > 0) path = "LDAP://" + ou;
                         else
                         {
-                            using (var rootDse = new DirectoryEntry("LDAP://RootDSE"))
+                            using (var rootDse = CreateDirectoryEntry("LDAP://RootDSE"))
                                 path = "LDAP://" + Convert.ToString(rootDse.Properties["defaultNamingContext"][0]);
                         }
-                        using (var root = new DirectoryEntry(path))
+                        using (var root = CreateDirectoryEntry(path))
                         using (var ds = new DirectorySearcher(root))
                         {
                             ds.Filter = "(&(objectCategory=computer)(objectClass=computer))";
@@ -342,8 +342,15 @@ partial class MainForm
             lv.Columns.Add("ПК", 160); lv.Columns.Add("Статус", 100); lv.Columns.Add("Диск C:", 140); lv.Columns.Add("Аптайм", 110); lv.Columns.Add("Примечание", 400);
             var info = MakeStatusLabel(new Point(16, 456), 688);
             info.Text = "Проверяю 0 из " + names.Count + " ...";
-            var rows = new Dictionary<string, ListViewItem>();
-            var infos = new Dictionary<string, Info>();
+            var rows = new Dictionary<string, ListViewItem>(StringComparer.OrdinalIgnoreCase);
+            var infos = new Dictionary<string, Info>(StringComparer.OrdinalIgnoreCase);
+            lv.DoubleClick += delegate
+            {
+                if (lv.SelectedItems.Count == 0) return;
+                txtPc.Text = lv.SelectedItems[0].Text;
+                f.Close();
+                Find();
+            };
 
             var btnGp = MakeButton("gpupdate всем", CTool, CFg);
             btnGp.Location = new Point(16, 400); btnGp.Size = new Size(150, 36); btnGp.Anchor = AnchorBL;
@@ -399,7 +406,7 @@ partial class MainForm
 
             RunLimited(names, 8, delegate { return closing; }, delegate(string nm)
             {
-                var i = Gather(nm, true);
+                var i = Gather(nm, true, false);
                 lock (infos) infos[nm] = i;
                 string note = "";
                 Color c;
@@ -560,6 +567,13 @@ partial class MainForm
         var lv = MakeListView();
         var lvCard = WrapList(lv, new Point(16, 16), new Size(1148, 502), AnchorAll);
         for (int i = 0; i < InvCols.Length; i++) lv.Columns.Add(InvCols[i], InvWidth[i]);
+        lv.DoubleClick += delegate
+        {
+            if (lv.SelectedItems.Count == 0) return;
+            txtPc.Text = lv.SelectedItems[0].Text;
+            f.Close();
+            Find();
+        };
         var btnCsv = MakeButton("Сохранить в CSV...", CAccent, Color.White);
         btnCsv.Location = new Point(16, 530); btnCsv.Size = new Size(176, 36); btnCsv.Anchor = AnchorBL;
         btnCsv.Click += delegate { SaveLvCsv(lv); };

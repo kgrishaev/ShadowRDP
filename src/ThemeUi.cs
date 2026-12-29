@@ -15,10 +15,26 @@ partial class MainForm
 
     static Font fSmall, fHead, fTreeGroup, fMenu, fSearch, fMono, fBtn;
     static ImageList lvRowHeightImg;
+    static ToolStripProfessionalRenderer menuRenderer;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+    [DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
     const int EM_SETCUEBANNER = 0x1501;
+    const int TVM_SETEXTENDEDSTYLE = 0x112C;
+    const int TVS_EX_DOUBLEBUFFER = 0x0004;
+
+    static void EnableTreeDoubleBuffer(TreeView tv)
+    {
+        if (tv == null) return;
+        EventHandler apply = delegate
+        {
+            try { if (tv.IsHandleCreated) SendMessage(tv.Handle, TVM_SETEXTENDEDSTYLE, (IntPtr)TVS_EX_DOUBLEBUFFER, (IntPtr)TVS_EX_DOUBLEBUFFER); } catch { }
+        };
+        if (tv.IsHandleCreated) apply(tv, EventArgs.Empty);
+        else tv.HandleCreated += apply;
+    }
 
     static void SetPlaceholder(TextBox tb, string text)
     {
@@ -42,6 +58,7 @@ partial class MainForm
         fBtn = new Font("Segoe UI Semibold", 9.2f);
         fMono = new Font("Consolas", 9.5f);
         lvRowHeightImg = new ImageList { ImageSize = new Size(1, 26) };
+        menuRenderer = new ToolStripProfessionalRenderer(new ThemeColors());
     }
 
     public static void SetTheme(bool dark)
@@ -138,8 +155,9 @@ partial class MainForm
 
     ContextMenuStrip MakeMenu()
     {
+        EnsureFonts();
         var m = new ContextMenuStrip { ShowImageMargin = false, Font = fMenu };
-        m.Renderer = new ToolStripProfessionalRenderer(new ThemeColors());
+        m.Renderer = menuRenderer;
         m.BackColor = CPanel;
         m.ForeColor = CFg;
         return m;
@@ -147,6 +165,7 @@ partial class MainForm
 
     ToolStripMenuItem MakeSubMenu(string text)
     {
+        EnsureFonts();
         var sub = new ToolStripMenuItem(text) { ForeColor = CFg, BackColor = CPanel };
         var dd = sub.DropDown as ToolStripDropDownMenu;
         if (dd != null)
@@ -155,7 +174,7 @@ partial class MainForm
             dd.BackColor = CPanel;
             dd.ForeColor = CFg;
             dd.Font = fMenu;
-            dd.Renderer = new ToolStripProfessionalRenderer(new ThemeColors());
+            dd.Renderer = menuRenderer;
         }
         return sub;
     }
@@ -174,7 +193,16 @@ partial class MainForm
             BackColor = CBg,
             ForeColor = CFg,
             Font = Font,
-            Icon = Icon
+            Icon = Icon,
+            KeyPreview = true
+        };
+        f.KeyDown += delegate(object s, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape && f.CancelButton == null)
+            {
+                f.Close();
+                e.Handled = true;
+            }
         };
         ApplyDarkTitleBar(f);
         return f;
@@ -211,7 +239,9 @@ partial class MainForm
         };
     }
 
-    ListView MakeListView()
+    ListView MakeListView() { return MakeListView(true); }
+
+    ListView MakeListView(bool sortable)
     {
         EnsureFonts();
         var lv = new BufferedListView
@@ -226,6 +256,18 @@ partial class MainForm
             OwnerDraw = true,
             SmallImageList = lvRowHeightImg
         };
+        if (sortable)
+        {
+            var sorter = new ListViewColumnSorter();
+            lv.ListViewItemSorter = sorter;
+            lv.ColumnClick += delegate(object s, ColumnClickEventArgs e)
+            {
+                if (sorter.Column == e.Column) sorter.Ascending = !sorter.Ascending;
+                else { sorter.Column = e.Column; sorter.Ascending = true; }
+                lv.Sort();
+                lv.Invalidate();
+            };
+        }
         lv.DrawColumnHeader += DrawHeader;
         lv.DrawItem += delegate(object s, DrawListViewItemEventArgs e) { };
         lv.DrawSubItem += DrawSub;
@@ -317,11 +359,15 @@ partial class MainForm
 
     void DrawHeader(object s, DrawListViewColumnHeaderEventArgs e)
     {
+        var lv = s as ListView;
+        var sorter = lv != null ? lv.ListViewItemSorter as ListViewColumnSorter : null;
+        bool isSorted = sorter != null && sorter.Column == e.ColumnIndex;
+        string text = e.Header.Text + (isSorted ? (sorter.Ascending ? "  ▲" : "  ▼") : "");
         using (var br = new SolidBrush(CField)) e.Graphics.FillRectangle(br, e.Bounds);
         using (var pen = new Pen(CBorder, 1f))
             e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
         var r = new Rectangle(e.Bounds.X + 10, e.Bounds.Y, e.Bounds.Width - 12, e.Bounds.Height);
-        TextRenderer.DrawText(e.Graphics, e.Header.Text, fHead, r, CDim,
+        TextRenderer.DrawText(e.Graphics, text, fHead, r, isSorted ? CFg : CDim,
             TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 
