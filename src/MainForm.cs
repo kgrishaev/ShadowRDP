@@ -368,6 +368,12 @@ partial class MainForm : Form
         var miWatch = tm.Items.Add("Сообщить, когда появится в сети", null, delegate { WatchPc(); });
         var miSep1 = new ToolStripSeparator(); tm.Items.Add(miSep1);
         var miCheckGroup = tm.Items.Add("Проверить группу", null, delegate { CheckGroup(); });
+        var miTempGroup = tm.Items.Add("Температуры и SMART группы...", null, delegate
+        {
+            var n = tree.SelectedNode;
+            string tag = n != null ? n.Tag as string : null;
+            ShowGroupTemps(tag != null && tag.StartsWith("g:") ? tag.Substring(2) : null);
+        });
         var miInv = tm.Items.Add("Инвентаризация группы...", null, delegate { ShowInventory(); });
         var miRenGroup = tm.Items.Add("Переименовать группу...", null, delegate { RenameGroup(); });
         var miSep2 = new ToolStripSeparator(); tm.Items.Add(miSep2);
@@ -393,6 +399,7 @@ partial class MainForm : Form
             }
             miSep1.Visible = isPc;
             miCheckGroup.Visible = isGroup;
+            miTempGroup.Visible = isGroup;
             miInv.Visible = isGroup;
             miRenGroup.Visible = isGroup;
             miSep2.Visible = true;
@@ -807,6 +814,7 @@ partial class MainForm : Form
 
         var mDiag = MakeSubMenu("Диагностика и система");
         mDiag.DropDownItems.Add("Ресурсы и состояние (ЦП, память, диски)...", null, delegate { ShowHardware(); });
+        mDiag.DropDownItems.Add("Мониторинг температур и SMART (все ПК / группа)...", null, delegate { ShowGroupTemps(null); });
         mDiag.DropDownItems.Add("Анализ места на диске C: (крупные папки)...", null, delegate { ShowDiskSpace(); });
         mDiag.DropDownItems.Add("Проверка связи с удалённого ПК (Ping / порт)...", null, delegate { ShowRemoteNetTest(); });
         mDiag.DropDownItems.Add("Безопасность (BitLocker, Defender, USB)...", null, delegate { ShowSecurity(); });

@@ -32,6 +32,7 @@ partial class MainForm
 
         // Диагностика
         add("Диагностика", "Ресурсы и состояние (CPU, RAM, диски, SMART)", "hardware hw temp cpu ram smart", delegate { ShowHardware(); });
+        add("Диагностика", "Мониторинг температур и SMART (все ПК / группа)", "temps temperature smart перегрев температуры все пк", delegate { ShowGroupTemps(null); });
         add("Диагностика", "Анализ места на диске C: (крупные папки)", "disk space место папки размер", delegate { ShowDiskSpace(); });
         add("Диагностика", "Проверка связи с удалённого ПК (Ping / TCP порт)", "net test port ping 1c tcp связь", delegate { ShowRemoteNetTest(); });
         add("Диагностика", "Живой пинг с графиком", "ping graph пинг график", delegate { ShowLivePing(); });

@@ -861,4 +861,168 @@ partial class MainForm
         f.ShowDialog(this);
         f.Dispose();
     }
+
+    // ---------- массовый мониторинг температур ЦП/дисков и SMART ----------
+    void ShowGroupTemps(string initialGroup)
+    {
+        var groups = GroupNames();
+        if (pcs.Count == 0) { SetStatus("Сначала добавьте ПК в список (или импортируйте из AD)", CWarn); return; }
+
+        var f = MakeDlg("Мониторинг температур и SMART", 920, 560, 720, 420);
+        var lGrp = new Label { Text = "Область проверки", ForeColor = CDim, AutoSize = true, Location = new Point(16, 12), Font = fSmall };
+        var cbGrp = new ComboBox { Location = new Point(16, 32), Size = new Size(260, 28), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = CField, ForeColor = CFg, FlatStyle = FlatStyle.Flat };
+        cbGrp.Items.Add("Все ПК");
+        foreach (var g in groups) cbGrp.Items.Add(g);
+        if (!string.IsNullOrEmpty(initialGroup) && cbGrp.Items.Contains(initialGroup)) cbGrp.SelectedItem = initialGroup;
+        else cbGrp.SelectedIndex = 0;
+
+        var btnRef = MakeButton("Обновить", CAccent, Color.White);
+        btnRef.Location = new Point(286, 30); btnRef.Size = new Size(124, 32);
+        var btnLhm = MakeButton("Датчики (LHM)...", CTool, CFg);
+        btnLhm.Location = new Point(418, 30); btnLhm.Size = new Size(148, 32);
+        var btnCsv = MakeButton("Сохранить в CSV...", CTool, CFg);
+        btnCsv.Location = new Point(574, 30); btnCsv.Size = new Size(156, 32);
+
+        var lv = MakeListView();
+        var lvCard = WrapList(lv, new Point(16, 74), new Size(888, 434), AnchorAll);
+        lv.Columns.Add("ПК", 160);
+        lv.Columns.Add("Статус", 95);
+        lv.Columns.Add("ЦП, °C", 90);
+        lv.Columns.Add("Источник ЦП", 145);
+        lv.Columns.Add("Диск, °C", 90);
+        lv.Columns.Add("SMART", 190);
+        lv.Columns.Add("Нагрузка ЦП", 100);
+
+        var lbl = MakeStatusLabel(new Point(16, 520), 888);
+        f.Controls.AddRange(new Control[] { lGrp, cbGrp, btnRef, btnLhm, btnCsv, lvCard, lbl });
+
+        btnCsv.Click += delegate { SaveLvCsv(lv); };
+        btnLhm.Click += delegate { ShowDeploySensors(); };
+        lv.DoubleClick += delegate
+        {
+            if (lv.SelectedItems.Count == 0) return;
+            txtPc.Text = lv.SelectedItems[0].Text;
+            f.Close();
+            Find();
+        };
+
+        bool stop = false;
+        f.FormClosing += delegate { stop = true; };
+
+        Action run = delegate
+        {
+            string grp = cbGrp.SelectedItem != null ? cbGrp.SelectedItem.ToString() : "Все ПК";
+            bool allPcs = grp == "Все ПК";
+            var names = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in pcs) if ((allPcs || p.Group == grp) && seen.Add(p.Name)) names.Add(p.Name);
+            if (names.Count == 0) return;
+
+            stop = false;
+            btnRef.Enabled = false;
+            var rows = new Dictionary<string, ListViewItem>(StringComparer.OrdinalIgnoreCase);
+            lv.BeginUpdate(); lv.Items.Clear();
+            foreach (var nm in names)
+            {
+                var it = new ListViewItem(nm);
+                it.SubItems.Add("..."); it.SubItems.Add(""); it.SubItems.Add(""); it.SubItems.Add(""); it.SubItems.Add(""); it.SubItems.Add("");
+                lv.Items.Add(it); rows[nm] = it;
+            }
+            lv.EndUpdate();
+
+            int done = 0, hotCnt = 0, warnCnt = 0, noSens = 0, offCnt = 0;
+            object sync = new object();
+            lbl.Text = "Опрашиваю 0 из " + names.Count + " ..."; lbl.ForeColor = CDim;
+
+            RunLimited(names, 10, delegate { return stop; }, delegate(string nm)
+            {
+                string st = "Офлайн", cpuT = "", cpuSrc = "", dskT = "", smart = "", cpuLoad = "";
+                Color col = CDim;
+                string ip, pi;
+                if (PingHost(nm, 1000, out ip, out pi))
+                {
+                    st = "Онлайн";
+                    try
+                    {
+                        var sc = Scope(nm, @"root\cimv2");
+                        sc.Connect();
+
+                        string src;
+                        double? ct = ReadCpuTemp(nm, sc, out src);
+                        if (ct.HasValue) { cpuT = ct.Value.ToString("0.0"); cpuSrc = src ?? ""; }
+                        else { cpuT = "—"; cpuSrc = "нет датчика"; }
+
+                        int sev; int? maxDT;
+                        string dh = ReadDiskHealthSummary(nm, sc, out sev, out maxDT);
+                        dskT = maxDT.HasValue ? maxDT.Value.ToString() : "—";
+                        smart = dh ?? "—";
+
+                        try
+                        {
+                            int sum = 0, cnt = 0;
+                            WmiEach(sc, "SELECT LoadPercentage FROM Win32_Processor", delegate(ManagementObject o)
+                            {
+                                if (o["LoadPercentage"] != null) { sum += Convert.ToInt32(o["LoadPercentage"]); cnt++; }
+                            });
+                            if (cnt > 0) cpuLoad = (sum / cnt) + "%";
+                        }
+                        catch { }
+
+                        bool isHot = (ct.HasValue && ct.Value >= 85) || (maxDT.HasValue && maxDT.Value >= 55) || sev == 2;
+                        bool isWarn = (ct.HasValue && ct.Value >= 70) || (maxDT.HasValue && maxDT.Value >= 48) || sev == 1;
+                        if (isHot) col = CBad;
+                        else if (isWarn) col = CWarn;
+                        else if (ct.HasValue || maxDT.HasValue) col = CGood;
+                        else col = CDim;
+                    }
+                    catch (Exception ex) { st = "Нет WMI"; smart = ShortErr(ex); col = CBad; }
+                }
+
+                int cD, cHot, cWarn, cNo, cOff;
+                lock (sync)
+                {
+                    done++;
+                    if (st == "Офлайн" || st == "Нет WMI") offCnt++;
+                    else if (col == CBad) hotCnt++;
+                    else if (col == CWarn) warnCnt++;
+                    else if (cpuT == "—") noSens++;
+                    cD = done; cHot = hotCnt; cWarn = warnCnt; cNo = noSens; cOff = offCnt;
+                }
+                try
+                {
+                    if (!stop && !f.IsDisposed && f.IsHandleCreated)
+                        f.BeginInvoke(new Action(delegate
+                        {
+                            var it = rows[nm];
+                            it.SubItems[1].Text = st;
+                            it.SubItems[2].Text = cpuT;
+                            it.SubItems[3].Text = cpuSrc;
+                            it.SubItems[4].Text = dskT;
+                            it.SubItems[5].Text = smart;
+                            it.SubItems[6].Text = cpuLoad;
+                            it.Tag = col;
+                            lv.Invalidate(it.Bounds);
+                            lbl.Text = "Проверено " + cD + " из " + names.Count +
+                                "   ·   перегрев/ошибки: " + cHot +
+                                "   ·   повышенная: " + cWarn +
+                                "   ·   без датчика: " + cNo +
+                                "   ·   офлайн: " + cOff;
+                            lbl.ForeColor = cHot > 0 ? CBad : (cWarn > 0 ? CWarn : (cD >= names.Count ? CGood : CDim));
+                            if (cD >= names.Count)
+                            {
+                                btnRef.Enabled = true;
+                                Log("group-temps", "-", grp + ": hot=" + cHot + " warn=" + cWarn + " noSens=" + cNo + " off=" + cOff);
+                            }
+                        }));
+                }
+                catch { }
+            }, null);
+        };
+
+        btnRef.Click += delegate { run(); };
+        cbGrp.SelectedIndexChanged += delegate { if (btnRef.Enabled) run(); };
+        f.Shown += delegate { run(); };
+        f.ShowDialog(this);
+        f.Dispose();
+    }
 }
