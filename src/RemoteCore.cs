@@ -655,12 +655,23 @@ partial class MainForm
         try
         {
             double maxT = -1;
+            bool onlyStub = true;
             WmiEach(Scope(pc, @"root\wmi"), "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature", delegate(ManagementObject o)
             {
-                double v = Convert.ToDouble(o["CurrentTemperature"] ?? 0) / 10.0 - 273.15;
-                if (v > 5 && v < 130 && v > maxT) maxT = v;
+                int raw = Convert.ToInt32(o["CurrentTemperature"] ?? 0);
+                double v = raw / 10.0 - 273.15;
+                if (v <= 5 || v >= 130) return;
+                // Известные константы-заглушки десктопных BIOS: 3010 (27.85°C), 3030 (29.85°C), 3000 (26.85°C)
+                bool isStub = (raw == 3010 || raw == 3030 || raw == 3000);
+                if (!isStub) onlyStub = false;
+                if (v > maxT) maxT = v;
             });
-            if (maxT > 0) { source = "ACPI"; return maxT; }
+            if (maxT > 0)
+            {
+                if (onlyStub) { source = "ACPI (заглушка BIOS)"; return null; }
+                source = "ACPI";
+                return maxT;
+            }
         }
         catch { }
 

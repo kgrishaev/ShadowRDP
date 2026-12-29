@@ -885,13 +885,13 @@ partial class MainForm
 
         var lv = MakeListView();
         var lvCard = WrapList(lv, new Point(16, 74), new Size(888, 434), AnchorAll);
-        lv.Columns.Add("ПК", 160);
-        lv.Columns.Add("Статус", 95);
-        lv.Columns.Add("ЦП, °C", 90);
-        lv.Columns.Add("Источник ЦП", 145);
-        lv.Columns.Add("Диск, °C", 90);
-        lv.Columns.Add("SMART", 190);
-        lv.Columns.Add("Нагрузка ЦП", 100);
+        lv.Columns.Add("ПК", 155);
+        lv.Columns.Add("Статус", 90);
+        lv.Columns.Add("ЦП, °C", 85);
+        lv.Columns.Add("Источник ЦП", 155);
+        lv.Columns.Add("Диск, °C", 85);
+        lv.Columns.Add("SMART", 175);
+        lv.Columns.Add("Нагрузка ЦП", 115);
 
         var lbl = MakeStatusLabel(new Point(16, 520), 888);
         f.Controls.AddRange(new Control[] { lGrp, cbGrp, btnRef, btnLhm, btnCsv, lvCard, lbl });
@@ -950,7 +950,7 @@ partial class MainForm
                         string src;
                         double? ct = ReadCpuTemp(nm, sc, out src);
                         if (ct.HasValue) { cpuT = ct.Value.ToString("0.0"); cpuSrc = src ?? ""; }
-                        else { cpuT = "—"; cpuSrc = "нет датчика"; }
+                        else { cpuT = "—"; cpuSrc = string.IsNullOrEmpty(src) ? "нет датчика" : src; }
 
                         int sev; int? maxDT;
                         string dh = ReadDiskHealthSummary(nm, sc, out sev, out maxDT);

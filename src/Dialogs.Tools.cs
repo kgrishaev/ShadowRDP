@@ -1059,9 +1059,10 @@ partial class MainForm
     }
 
     // ---------- 7. Развёртывание службы датчиков температуры (LibreHardwareMonitor) ----------
-    static string DownloadLatestLhmZip(out string savedPath)
+    static string DownloadLatestLhmZip(out string savedPath, out string pawnNote)
     {
         savedPath = null;
+        pawnNote = "";
         try
         {
             string json = HttpGetString("https://api.github.com/repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest");
@@ -1082,12 +1083,14 @@ partial class MainForm
                     string n = a.TryGetValue("name", out no) ? Convert.ToString(no) : "";
                     if (!n.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
                     if (!u.StartsWith("https://github.com/LibreHardwareMonitor/", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (n.IndexOf("net472", StringComparison.OrdinalIgnoreCase) >= 0) { url = u; break; }
-                    if (fallbackUrl == null) fallbackUrl = u;
+                    // Выбираем сборку под .NET Framework (LibreHardwareMonitor.zip или *net472*), пропуская .NET 8/9/10
+                    if (n.Equals("LibreHardwareMonitor.zip", StringComparison.OrdinalIgnoreCase) ||
+                        n.IndexOf("net472", StringComparison.OrdinalIgnoreCase) >= 0) { url = u; break; }
+                    if (n.IndexOf(".NET.", StringComparison.OrdinalIgnoreCase) < 0 && fallbackUrl == null) fallbackUrl = u;
                 }
             }
             url = url ?? fallbackUrl;
-            if (url == null) return "в последнем релизе LibreHardwareMonitor не найден .zip архив";
+            if (url == null) return "в последнем релизе LibreHardwareMonitor не найден .zip под .NET Framework";
 
             string cacheDir = Path.Combine(Dir, "cache");
             Directory.CreateDirectory(cacheDir);
@@ -1099,6 +1102,41 @@ partial class MainForm
             File.Copy(tmp, dst, true);
             try { File.Delete(tmp); } catch { }
             savedPath = dst;
+
+            // Дополнительно скачиваем подписанный драйвер PawnIO (нужен LHM v0.9.5+ для чтения температуры ЦП)
+            try
+            {
+                string pJson = HttpGetString("https://api.github.com/repos/namazso/PawnIO.Setup/releases/latest");
+                var pRoot = ser.DeserializeObject(pJson) as Dictionary<string, object>;
+                object pAssetsObj;
+                var pAssets = pRoot != null && pRoot.TryGetValue("assets", out pAssetsObj) ? pAssetsObj as System.Collections.IEnumerable : null;
+                string pUrl = null;
+                if (pAssets != null)
+                {
+                    foreach (var aObj in pAssets)
+                    {
+                        var a = aObj as Dictionary<string, object>;
+                        if (a == null) continue;
+                        object uo, no;
+                        string u = a.TryGetValue("browser_download_url", out uo) ? Convert.ToString(uo) : "";
+                        string n = a.TryGetValue("name", out no) ? Convert.ToString(no) : "";
+                        if (n.Equals("PawnIO_setup.exe", StringComparison.OrdinalIgnoreCase) &&
+                            u.StartsWith("https://github.com/namazso/PawnIO.Setup/", StringComparison.OrdinalIgnoreCase)) { pUrl = u; break; }
+                    }
+                }
+                if (pUrl != null)
+                {
+                    string pDst = Path.Combine(cacheDir, "PawnIO_setup.exe");
+                    string pTmp = pDst + ".tmp";
+                    using (var rs = GhRequest(pUrl).GetResponse())
+                    using (var src = rs.GetResponseStream())
+                    using (var fs = File.Create(pTmp)) { src.CopyTo(fs); }
+                    File.Copy(pTmp, pDst, true);
+                    try { File.Delete(pTmp); } catch { }
+                    pawnNote = " + драйвер PawnIO";
+                }
+            }
+            catch { }
             return "";
         }
         catch (Exception ex) { return ex.Message; }
@@ -1144,6 +1182,40 @@ partial class MainForm
             progress("копирование...");
             CopyDirRecursive(sourceDir, uncDir);
 
+            // Тихая установка драйвера PawnIO (нужен для LHM v0.9.5+ на Win10/11)
+            string cachedPawn = Path.Combine(Path.Combine(Dir, "cache"), "PawnIO_setup.exe");
+            string remotePawnCheck = Unc(pc, @"C:\Program Files\PawnIO\PawnIO.sys");
+            if (File.Exists(cachedPawn) && !File.Exists(remotePawnCheck))
+            {
+                progress("драйвер PawnIO...");
+                string localPawn = @"C:\Windows\Temp\srdp_pawnio.exe";
+                string uncPawn = Unc(pc, localPawn);
+                try
+                {
+                    File.Copy(cachedPawn, uncPawn, true);
+                    uint pid = 0;
+                    var scP = Scope(pc, @"root\cimv2");
+                    scP.Connect();
+                    using (var mc = new ManagementClass(scP, new ManagementPath("Win32_Process"), null))
+                    using (var p = mc.GetMethodParameters("Create"))
+                    {
+                        p["CommandLine"] = "\"" + localPawn + "\" -install -silent";
+                        using (var r = mc.InvokeMethod("Create", p, null))
+                            pid = Convert.ToUInt32(r["ProcessId"] ?? 0);
+                    }
+                    var swP = System.Diagnostics.Stopwatch.StartNew();
+                    while (pid != 0 && swP.ElapsedMilliseconds < 20000)
+                    {
+                        bool alive = false;
+                        WmiEach(scP, "SELECT ProcessId FROM Win32_Process WHERE ProcessId=" + pid, delegate(ManagementObject mo2) { alive = true; return false; });
+                        if (!alive) break;
+                        Thread.Sleep(500);
+                    }
+                }
+                catch { }
+                finally { try { if (File.Exists(uncPawn)) File.Delete(uncPawn); } catch { } }
+            }
+
             string cfgPath = Path.Combine(uncDir, "LibreHardwareMonitor.config");
             if (!File.Exists(cfgPath))
             {
@@ -1165,9 +1237,17 @@ partial class MainForm
             if (rc != 0) return "schtasks /run: " + o.Trim().Replace("\r", " ").Replace("\n", " ");
 
             progress("проверка датчиков...");
-            Thread.Sleep(2500);
+            Thread.Sleep(3000);
+            bool running = false;
+            try
+            {
+                WmiEach(Scope(pc, @"root\cimv2"), "SELECT ProcessId FROM Win32_Process WHERE Name='LibreHardwareMonitor.exe'", delegate(ManagementObject mo) { running = true; return false; });
+            }
+            catch { }
+            if (!running) return "процесс LibreHardwareMonitor.exe завершился сразу после запуска (проверьте .NET 4.7.2 и антивирус)";
+
             double? t = ReadHwMonitorCpuTemp(pc, @"root\LibreHardwareMonitor");
-            details = t.HasValue ? ("Работает · ЦП " + t.Value.ToString("0.0") + " °C") : "Задача запущена (датчики инициализируются)";
+            details = t.HasValue ? ("Работает · ЦП " + t.Value.ToString("0.0") + " °C") : "Процесс запущен, но датчик ЦП не обнаружен";
             return "";
         }
         catch (Exception ex) { return ShortErr(ex); }
@@ -1255,8 +1335,8 @@ partial class MainForm
             lbl.Text = "Скачиваю последний релиз LibreHardwareMonitor с GitHub ..."; lbl.ForeColor = CDim;
             new Thread(delegate()
             {
-                string saved;
-                string err = DownloadLatestLhmZip(out saved);
+                string saved, pawnNote;
+                string err = DownloadLatestLhmZip(out saved, out pawnNote);
                 try
                 {
                     if (!f.IsDisposed && f.IsHandleCreated)
@@ -1264,7 +1344,7 @@ partial class MainForm
                         {
                             btnDl.Enabled = true; btnInstall.Enabled = true;
                             if (err.Length > 0) { lbl.Text = "Ошибка загрузки: " + err; lbl.ForeColor = CBad; }
-                            else { txtZip.Text = saved; lbl.Text = "Архив скачан: " + saved; lbl.ForeColor = CGood; }
+                            else { txtZip.Text = saved; lbl.Text = "Скачано: LibreHardwareMonitor (.NET Framework)" + pawnNote; lbl.ForeColor = CGood; }
                         }));
                 }
                 catch { }
