@@ -1133,8 +1133,25 @@ partial class MainForm
                     using (var fs = File.Create(pTmp)) { src.CopyTo(fs); }
                     File.Copy(pTmp, pDst, true);
                     try { File.Delete(pTmp); } catch { }
-                    pawnNote = " + драйвер PawnIO";
+                    pawnNote = " + PawnIO";
                 }
+            }
+            catch { }
+
+            // Дополнительно скачиваем OpenHardwareMonitor (для Windows 7 / 8 без .NET 4.7.2 и PawnIO)
+            try
+            {
+                string oDst = Path.Combine(cacheDir, "OpenHardwareMonitor.zip");
+                string oTmp = oDst + ".tmp";
+                using (var rs = GhRequest("https://openhardwaremonitor.org/files/openhardwaremonitor-v0.9.6.zip").GetResponse())
+                using (var src = rs.GetResponseStream())
+                using (var fs = File.Create(oTmp)) { src.CopyTo(fs); }
+                if (new FileInfo(oTmp).Length > 100000)
+                {
+                    File.Copy(oTmp, oDst, true);
+                    pawnNote += " + OHM (Win7)";
+                }
+                try { File.Delete(oTmp); } catch { }
             }
             catch { }
             return "";
@@ -1155,7 +1172,7 @@ partial class MainForm
     {
         try
         {
-            WmiEach(Scope(pc, @"root\cimv2"), "SELECT * FROM Win32_Process WHERE Name='LibreHardwareMonitor.exe'", delegate(ManagementObject o)
+            WmiEach(Scope(pc, @"root\cimv2"), "SELECT * FROM Win32_Process WHERE Name='LibreHardwareMonitor.exe' OR Name='OpenHardwareMonitor.exe'", delegate(ManagementObject o)
             {
                 try { o.InvokeMethod("Terminate", new object[] { 0u }); } catch { }
             });
@@ -1163,60 +1180,81 @@ partial class MainForm
         catch { }
     }
 
-    static string DeployLhmToPc(string pc, string sourceDir, Action<string> progress, out string details)
+    static string DeployLhmToPc(string pc, string lhmSourceDir, string ohmSourceDir, Action<string> progress, out string details)
     {
         details = "";
-        const string localDir = @"C:\ProgramData\LibreHardwareMonitor";
         const string taskName = "ShadowRDP-Sensors";
-        string uncDir = Unc(pc, localDir);
         try
         {
             progress("подключение...");
             string cerr = EnsureConn(pc);
             if (cerr.Length > 0) return cerr;
 
+            // Определяем сборку ОС: Win 7/8 (< 10240) -> OpenHardwareMonitor, Win 10/11 -> LibreHardwareMonitor + PawnIO
+            int osBuild = 0;
+            try
+            {
+                WmiEach(Scope(pc, @"root\cimv2"), "SELECT BuildNumber FROM Win32_OperatingSystem", delegate(ManagementObject mo)
+                {
+                    int.TryParse(Convert.ToString(mo["BuildNumber"]), out osBuild);
+                    return false;
+                });
+            }
+            catch { }
+
+            bool useOhm = (osBuild > 0 && osBuild < 10240 && !string.IsNullOrEmpty(ohmSourceDir));
+            string srcDir = useOhm ? ohmSourceDir : lhmSourceDir;
+            string localDir = useOhm ? @"C:\ProgramData\OpenHardwareMonitor" : @"C:\ProgramData\LibreHardwareMonitor";
+            string exeName = useOhm ? "OpenHardwareMonitor.exe" : "LibreHardwareMonitor.exe";
+            string cfgName = useOhm ? "OpenHardwareMonitor.config" : "LibreHardwareMonitor.config";
+            string wmiNs = useOhm ? @"root\OpenHardwareMonitor" : @"root\LibreHardwareMonitor";
+            string uncDir = Unc(pc, localDir);
+
             progress("остановка старого...");
             StopLhmOnPc(pc);
             Thread.Sleep(500);
 
-            progress("копирование...");
-            CopyDirRecursive(sourceDir, uncDir);
+            progress(useOhm ? "копирование OHM (Win7)..." : "копирование LHM...");
+            CopyDirRecursive(srcDir, uncDir);
 
-            // Тихая установка драйвера PawnIO (нужен для LHM v0.9.5+ на Win10/11)
-            string cachedPawn = Path.Combine(Path.Combine(Dir, "cache"), "PawnIO_setup.exe");
-            string remotePawnCheck = Unc(pc, @"C:\Program Files\PawnIO\PawnIO.sys");
-            if (File.Exists(cachedPawn) && !File.Exists(remotePawnCheck))
+            // Тихая установка драйвера PawnIO (только для Win10/11 + LHM)
+            if (!useOhm)
             {
-                progress("драйвер PawnIO...");
-                string localPawn = @"C:\Windows\Temp\srdp_pawnio.exe";
-                string uncPawn = Unc(pc, localPawn);
-                try
+                string cachedPawn = Path.Combine(Path.Combine(Dir, "cache"), "PawnIO_setup.exe");
+                string remotePawnCheck = Unc(pc, @"C:\Program Files\PawnIO\PawnIO.sys");
+                if (File.Exists(cachedPawn) && !File.Exists(remotePawnCheck))
                 {
-                    File.Copy(cachedPawn, uncPawn, true);
-                    uint pid = 0;
-                    var scP = Scope(pc, @"root\cimv2");
-                    scP.Connect();
-                    using (var mc = new ManagementClass(scP, new ManagementPath("Win32_Process"), null))
-                    using (var p = mc.GetMethodParameters("Create"))
+                    progress("драйвер PawnIO...");
+                    string localPawn = @"C:\Windows\Temp\srdp_pawnio.exe";
+                    string uncPawn = Unc(pc, localPawn);
+                    try
                     {
-                        p["CommandLine"] = "\"" + localPawn + "\" -install -silent";
-                        using (var r = mc.InvokeMethod("Create", p, null))
-                            pid = Convert.ToUInt32(r["ProcessId"] ?? 0);
+                        File.Copy(cachedPawn, uncPawn, true);
+                        uint pid = 0;
+                        var scP = Scope(pc, @"root\cimv2");
+                        scP.Connect();
+                        using (var mc = new ManagementClass(scP, new ManagementPath("Win32_Process"), null))
+                        using (var p = mc.GetMethodParameters("Create"))
+                        {
+                            p["CommandLine"] = "\"" + localPawn + "\" -install -silent";
+                            using (var r = mc.InvokeMethod("Create", p, null))
+                                pid = Convert.ToUInt32(r["ProcessId"] ?? 0);
+                        }
+                        var swP = System.Diagnostics.Stopwatch.StartNew();
+                        while (pid != 0 && swP.ElapsedMilliseconds < 20000)
+                        {
+                            bool alive = false;
+                            WmiEach(scP, "SELECT ProcessId FROM Win32_Process WHERE ProcessId=" + pid, delegate(ManagementObject mo2) { alive = true; return false; });
+                            if (!alive) break;
+                            Thread.Sleep(500);
+                        }
                     }
-                    var swP = System.Diagnostics.Stopwatch.StartNew();
-                    while (pid != 0 && swP.ElapsedMilliseconds < 20000)
-                    {
-                        bool alive = false;
-                        WmiEach(scP, "SELECT ProcessId FROM Win32_Process WHERE ProcessId=" + pid, delegate(ManagementObject mo2) { alive = true; return false; });
-                        if (!alive) break;
-                        Thread.Sleep(500);
-                    }
+                    catch { }
+                    finally { try { if (File.Exists(uncPawn)) File.Delete(uncPawn); } catch { } }
                 }
-                catch { }
-                finally { try { if (File.Exists(uncPawn)) File.Delete(uncPawn); } catch { } }
             }
 
-            string cfgPath = Path.Combine(uncDir, "LibreHardwareMonitor.config");
+            string cfgPath = Path.Combine(uncDir, cfgName);
             if (!File.Exists(cfgPath))
             {
                 File.WriteAllText(cfgPath,
@@ -1229,7 +1267,7 @@ partial class MainForm
             progress("создание задачи...");
             string sFlag = IsLocalPc(pc) ? "" : (" /s " + pc);
             string o;
-            int rc = RunEx("schtasks.exe", "/create" + sFlag + " /tn \"" + taskName + "\" /tr \"\\\"" + localDir + "\\LibreHardwareMonitor.exe\\\"\" /sc onstart /ru SYSTEM /rl HIGHEST /f", out o, 25000);
+            int rc = RunEx("schtasks.exe", "/create" + sFlag + " /tn \"" + taskName + "\" /tr \"" + localDir + "\\" + exeName + "\" /sc onstart /ru SYSTEM /rl HIGHEST /f", out o, 25000);
             if (rc != 0) return "schtasks /create: " + o.Trim().Replace("\r", " ").Replace("\n", " ");
 
             progress("запуск...");
@@ -1241,13 +1279,14 @@ partial class MainForm
             bool running = false;
             try
             {
-                WmiEach(Scope(pc, @"root\cimv2"), "SELECT ProcessId FROM Win32_Process WHERE Name='LibreHardwareMonitor.exe'", delegate(ManagementObject mo) { running = true; return false; });
+                WmiEach(Scope(pc, @"root\cimv2"), "SELECT ProcessId FROM Win32_Process WHERE Name='" + exeName + "'", delegate(ManagementObject mo) { running = true; return false; });
             }
             catch { }
-            if (!running) return "процесс LibreHardwareMonitor.exe завершился сразу после запуска (проверьте .NET 4.7.2 и антивирус)";
+            if (!running) return "процесс " + exeName + " завершился сразу после запуска (проверьте .NET и антивирус)";
 
-            double? t = ReadHwMonitorCpuTemp(pc, @"root\LibreHardwareMonitor");
-            details = t.HasValue ? ("Работает · ЦП " + t.Value.ToString("0.0") + " °C") : "Процесс запущен, но датчик ЦП не обнаружен";
+            double? t = ReadHwMonitorCpuTemp(pc, wmiNs);
+            string kind = useOhm ? "OHM (Win7)" : "LHM";
+            details = t.HasValue ? (kind + " работает · ЦП " + t.Value.ToString("0.0") + " °C") : (kind + " запущен, но датчик ЦП не обнаружен");
             return "";
         }
         catch (Exception ex) { return ShortErr(ex); }
@@ -1255,9 +1294,7 @@ partial class MainForm
 
     static string RemoveLhmFromPc(string pc, Action<string> progress)
     {
-        const string localDir = @"C:\ProgramData\LibreHardwareMonitor";
         const string taskName = "ShadowRDP-Sensors";
-        string uncDir = Unc(pc, localDir);
         try
         {
             progress("подключение...");
@@ -1274,7 +1311,11 @@ partial class MainForm
             RunEx("schtasks.exe", "/delete" + sFlag + " /tn \"" + taskName + "\" /f", out o, 20000);
 
             progress("удаление файлов...");
-            if (Directory.Exists(uncDir)) Directory.Delete(uncDir, true);
+            foreach (var d in new string[] { @"C:\ProgramData\LibreHardwareMonitor", @"C:\ProgramData\OpenHardwareMonitor" })
+            {
+                string u = Unc(pc, d);
+                if (Directory.Exists(u)) try { Directory.Delete(u, true); } catch { }
+            }
             return "";
         }
         catch (Exception ex) { return ShortErr(ex); }
@@ -1399,8 +1440,9 @@ partial class MainForm
             new Thread(delegate()
             {
                 string tmpDir = Path.Combine(Path.GetTempPath(), "srdp_lhm_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                string ohmTmpDir = Path.Combine(Path.GetTempPath(), "srdp_ohm_" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 string extractErr = "";
-                string exeDir = null;
+                string exeDir = null, ohmExeDir = null;
                 try
                 {
                     Directory.CreateDirectory(tmpDir);
@@ -1413,12 +1455,28 @@ partial class MainForm
                         if (found.Length == 0) extractErr = "в архиве не найден файл LibreHardwareMonitor.exe";
                         else exeDir = Path.GetDirectoryName(found[0]);
                     }
+                    string cachedOhm = Path.Combine(Path.Combine(Dir, "cache"), "OpenHardwareMonitor.zip");
+                    if (extractErr.Length == 0 && File.Exists(cachedOhm))
+                    {
+                        try
+                        {
+                            Directory.CreateDirectory(ohmTmpDir);
+                            string psOut2;
+                            if (RunEx("powershell.exe", "-NoProfile -Command \"Expand-Archive -LiteralPath '" + cachedOhm.Replace("'", "''") + "' -DestinationPath '" + ohmTmpDir.Replace("'", "''") + "' -Force\"", out psOut2, 30000) == 0)
+                            {
+                                var foundOhm = Directory.GetFiles(ohmTmpDir, "OpenHardwareMonitor.exe", SearchOption.AllDirectories);
+                                if (foundOhm.Length > 0) ohmExeDir = Path.GetDirectoryName(foundOhm[0]);
+                            }
+                        }
+                        catch { }
+                    }
                 }
                 catch (Exception ex) { extractErr = ex.Message; }
 
                 if (extractErr.Length > 0)
                 {
                     try { Directory.Delete(tmpDir, true); } catch { }
+                    try { if (Directory.Exists(ohmTmpDir)) Directory.Delete(ohmTmpDir, true); } catch { }
                     try
                     {
                         if (!f.IsDisposed && f.IsHandleCreated)
@@ -1437,7 +1495,7 @@ partial class MainForm
                         try { if (!f.IsDisposed && f.IsHandleCreated) f.BeginInvoke(new Action(delegate { rows[nm].SubItems[1].Text = stText; })); } catch { }
                     };
                     string det;
-                    string err = DeployLhmToPc(nm, exeDir, prog, out det);
+                    string err = DeployLhmToPc(nm, exeDir, ohmExeDir, prog, out det);
                     int cD, cOk, cBad;
                     lock (sync) { done++; if (err.Length == 0) okCnt++; else badCnt++; cD = done; cOk = okCnt; cBad = badCnt; }
                     try
@@ -1459,6 +1517,7 @@ partial class MainForm
                 }, delegate
                 {
                     try { Directory.Delete(tmpDir, true); } catch { }
+                    try { if (Directory.Exists(ohmTmpDir)) Directory.Delete(ohmTmpDir, true); } catch { }
                     try
                     {
                         if (!f.IsDisposed && f.IsHandleCreated)
