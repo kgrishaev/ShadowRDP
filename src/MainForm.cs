@@ -13,7 +13,7 @@ partial class MainForm : Form
     // ---------- контролы ----------
     TextBox txtPc, txtTreeFilter, txtReason;
     Button btnMode, btnFind, btnConnect, btnC, btnMgmt, btnRdp, btnMsg, btnLogoff, btnMore, btnAdd, btnDel, btnFiles, btnView, btnCopyInfo;
-    Label lblCredBadge, lblPcsCount, status, statusHint;
+    Label lblCredBadge, lblPcsCount, lblTreeEmpty, status, statusHint;
     int modeIdx;
     static string ReasonField = "";
     ListView list;
@@ -65,6 +65,7 @@ partial class MainForm : Form
         ForeColor = CFg;
         Font = new Font("Segoe UI", 9.8f);
         StartPosition = FormStartPosition.CenterScreen;
+        KeyPreview = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
         tip = new ToolTip { InitialDelay = 400, ReshowDelay = 200 };
@@ -193,6 +194,24 @@ partial class MainForm : Form
             Font = new Font("Segoe UI", 9.6f),
             Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
         };
+        EnableTreeDoubleBuffer(tree);
+        tree.KeyDown += delegate(object s, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Delete && tree.SelectedNode != null) { DeleteNode(); e.Handled = true; }
+            else if (e.KeyCode == Keys.Enter && tree.SelectedNode != null && tree.SelectedNode.Tag is PcEntry) { Find(); e.Handled = true; }
+        };
+        lblTreeEmpty = new Label
+        {
+            Text = "Список ПК пуст.\n\nНажмите «+ Добавить»\nили Действия → Импорт",
+            ForeColor = CDim,
+            BackColor = CPanel,
+            Font = fSmall,
+            AutoSize = false,
+            Size = new Size(210, 90),
+            Location = new Point(16, 150),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Visible = false
+        };
         tree.AfterSelect += delegate(object s, TreeViewEventArgs e)
         {
             var pe = e.Node != null ? e.Node.Tag as PcEntry : null;
@@ -231,6 +250,13 @@ partial class MainForm : Form
             miNote.Visible = isPc;
             miMove.Visible = isPc;
             miWatch.Visible = isPc;
+            if (isPc)
+            {
+                string pcNm = ((PcEntry)n.Tag).Name;
+                bool watching;
+                lock (watchOnline) watching = watchOnline.Contains(pcNm);
+                miWatch.Text = watching ? "✓ Не следить за появлением в сети" : "Сообщить, когда появится в сети";
+            }
             miSep1.Visible = isPc;
             miCheckGroup.Visible = isGroup;
             miInv.Visible = isGroup;
@@ -245,14 +271,17 @@ partial class MainForm : Form
         btnAdd.Size = new Size(110, 32);
         btnAdd.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         btnAdd.Click += delegate { AddCurrent(); };
+        tip.SetToolTip(btnAdd, "Добавить текущий компьютер в список «Мои ПК»");
 
         btnDel = MakeButton("Удалить", CTool, CFg);
         btnDel.Location = new Point(126, 536);
         btnDel.Size = new Size(106, 32);
         btnDel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
         btnDel.Click += delegate { DeleteNode(); };
+        tip.SetToolTip(btnDel, "Удалить выбранный ПК или группу (Delete)");
 
-        sideCard.Controls.AddRange(new Control[] { lblPcs, lblPcsCount, txtTreeFilter, tree, btnAdd, btnDel });
+        sideCard.Controls.AddRange(new Control[] { lblPcs, lblPcsCount, txtTreeFilter, tree, lblTreeEmpty, btnAdd, btnDel });
+        lblTreeEmpty.BringToFront();
 
         // --- правая часть ---
         var lbl = new Label { Text = "КОМПЬЮТЕР", ForeColor = CDim, AutoSize = true, Location = new Point(274, 82), Font = fHead };
@@ -292,6 +321,8 @@ partial class MainForm : Form
         btnFind.Size = new Size(92, 32);
         btnFind.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         btnFind.Click += delegate { Find(); };
+        tip.SetToolTip(btnFind, "Проверить состояние ПК и найти сессии пользователей (Enter / F5)");
+        tip.SetToolTip(btnMode, "Режим подключения: Авто (Shadow/Win7), Shadow или Удалённый помощник");
 
         // карточка информации о ПК
         var infoCard = new CardPanel
@@ -309,14 +340,14 @@ partial class MainForm : Form
             BackColor = CPanel,
             ForeColor = CFg,
             Font = new Font("Segoe UI", 9.5f),
-            ScrollBars = RichTextBoxScrollBars.None,
+            ScrollBars = RichTextBoxScrollBars.Vertical,
             TabStop = false,
             Cursor = Cursors.Default
         };
         btnCopyInfo = MakeButton("Копировать", CTool, CFg);
         btnCopyInfo.Font = fSmall;
-        btnCopyInfo.Size = new Size(92, 24);
-        btnCopyInfo.Location = new Point(568, 8);
+        btnCopyInfo.Size = new Size(102, 24);
+        btnCopyInfo.Location = new Point(558, 8);
         btnCopyInfo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         btnCopyInfo.Visible = false;
         btnCopyInfo.Click += delegate { CopyPcSummary(); };
@@ -359,16 +390,22 @@ partial class MainForm : Form
 
         // панель быстрых инструментов
         btnC = MakeTool("Диск C$", delegate { OpenC(); });
+        tip.SetToolTip(btnC, "Открыть административную шару \\\\ПК\\C$ в Проводнике");
         btnMgmt = MakeTool("Управление", delegate { OpenMgmt(); });
+        tip.SetToolTip(btnMgmt, "Открыть оснастку «Управление компьютером» (compmgmt.msc)");
         btnRdp = MakeTool("RDP", delegate { OpenRdp(); });
+        tip.SetToolTip(btnRdp, "Открыть обычный полноэкранный RDP");
         var filesMenu = MakeMenu();
         filesMenu.Items.Add("Отправить файлы на ПК...", null, delegate { SendFiles(); });
         filesMenu.Items.Add("Забрать файлы с ПК...", null, delegate { FetchFiles(); });
         btnFiles = MakeTool("Файлы  ▾", delegate { filesMenu.Show(btnFiles, new Point(0, btnFiles.Height + 2)); });
+        tip.SetToolTip(btnFiles, "Отправить или забрать файлы по сети");
         btnView = MakeTool("Просмотр", delegate { Screenshot(); });
         tip.SetToolTip(btnView, "Открыть Shadow RDP в режиме «только просмотр» (без управления)");
         btnMsg = MakeTool("Сообщение", delegate { SendMsg(); });
+        tip.SetToolTip(btnMsg, "Отправить всплывающее сообщение выбранному пользователю");
         btnLogoff = MakeTool("Завершить", delegate { Logoff(); });
+        tip.SetToolTip(btnLogoff, "Принудительно завершить выбранную сессию пользователя");
 
         tools = new TableLayoutPanel
         {
@@ -443,7 +480,7 @@ partial class MainForm : Form
             Text = "Готово",
             ForeColor = CDim,
             AutoSize = false,
-            Size = new Size(740, 24),
+            Size = new Size(680, 24),
             Location = new Point(16, 5),
             Font = fSmall,
             TextAlign = ContentAlignment.MiddleLeft,
@@ -451,11 +488,11 @@ partial class MainForm : Form
         };
         statusHint = new Label
         {
-            Text = "Ctrl+Alt+S — открыть из трея",
+            Text = "F5 — обновить  ·  Ctrl+Alt+S — трей",
             ForeColor = CDim,
             AutoSize = false,
-            Size = new Size(184, 24),
-            Location = new Point(760, 5),
+            Size = new Size(244, 24),
+            Location = new Point(700, 5),
             Font = fSmall,
             TextAlign = ContentAlignment.MiddleRight,
             Anchor = AnchorStyles.Top | AnchorStyles.Right
@@ -465,7 +502,15 @@ partial class MainForm : Form
         Controls.AddRange(new Control[] { header, sideCard, lbl, lblMode, txtPc, btnMode, btnFind, infoCard, listCard, tools, connCard, footer });
         ResumeLayout(false);
         PerformLayout();
+        lblVer.Location = new Point(title.Right + 10, title.Top + 7);
         FitColumns();
+
+        KeyDown += delegate(object s, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.F5) { Find(); e.Handled = true; }
+            else if (e.Control && e.KeyCode == Keys.F) { txtTreeFilter.Focus(); txtTreeFilter.SelectAll(); e.Handled = true; }
+            else if (e.Control && e.KeyCode == Keys.L) { txtPc.Focus(); txtPc.SelectAll(); e.Handled = true; }
+        };
 
         // трей
         var trayMenu = MakeMenu();
@@ -762,6 +807,7 @@ partial class MainForm : Form
         }
         tree.ExpandAll();
         tree.EndUpdate();
+        if (lblTreeEmpty != null) lblTreeEmpty.Visible = pcs.Count == 0;
         if (lblPcsCount != null) lblPcsCount.Text = q.Length > 0 ? totalShown + "/" + pcs.Count : pcs.Count.ToString();
         RefreshAuto();
         UpdateButtons();
@@ -917,6 +963,7 @@ partial class MainForm : Form
         int mode = modeIdx;
         int gen = Interlocked.Increment(ref findGen);
         btnFind.Enabled = false;
+        btnFind.Text = "Поиск...";
         list.Items.Clear();
         detWin7 = false;
         UpdateButtons();
@@ -955,6 +1002,7 @@ partial class MainForm : Form
                 {
                     if (gen != findGen) return; // устаревший результат — игнорируем
                     btnFind.Enabled = true;
+                    btnFind.Text = "Найти";
                     detWin7 = mode == 0 && w7;
                     ApplyMode(false);
                     ShowInfo(inf, pc, w7, mode);
@@ -997,21 +1045,46 @@ partial class MainForm : Form
         }) { IsBackground = true }.Start();
     }
 
+    void LaunchWithConn(string pc, string exe, string args, string busyText, string okText, string logKind, string logDetails, bool maximize)
+    {
+        SetStatus(busyText, CDim);
+        new Thread(delegate()
+        {
+            string err = "";
+            try
+            {
+                EnsureConn(pc);
+                var proc = Process.Start(exe, args);
+                if (proc != null)
+                {
+                    if (maximize) MaximizeWhenReady(proc);
+                    else proc.Dispose();
+                }
+            }
+            catch (Exception ex) { err = ex.Message; }
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    if (err.Length > 0) SetStatus("Ошибка: " + err, CBad);
+                    else { Log(logKind, pc, logDetails); SetStatus(okText, CGood); }
+                }));
+            }
+            catch { }
+        }) { IsBackground = true }.Start();
+    }
+
     void Connect()
     {
         string pc = GetPc();
         if (pc == null) return;
         if (Win7)
         {
-            try
-            {
-                EnsureConn(pc);
-                Process.Start("msra.exe", "/offerra " + pc);
-                RememberPc(pc);
-                Log("msra", pc, "offerra");
-                SetStatus("Запрос отправлен: msra /offerra " + pc, CGood);
-            }
-            catch (Exception ex) { SetStatus("Ошибка: " + ex.Message, CBad); }
+            RememberPc(pc);
+            LaunchWithConn(pc, "msra.exe", "/offerra " + pc,
+                "Запускаю удалённый помощник для " + pc + " ...",
+                "Запрос отправлен: msra /offerra " + pc,
+                "msra", "offerra", false);
             return;
         }
         string id = SelectedId();
@@ -1019,16 +1092,11 @@ partial class MainForm : Form
         string args = "/shadow:" + id + " /v:" + pc;
         if (chkNoConsent.Checked) args += " /noConsentPrompt";
         if (chkControl.Checked) args += " /control";
-        try
-        {
-            AutoConn(args);
-            var proc = Process.Start("mstsc.exe", args);
-            if (proc != null) MaximizeWhenReady(proc);
-            string user = list.SelectedItems[0].SubItems[1].Text;
-            Log("shadow", pc, "session " + id + " (" + user + ")" + (chkControl.Checked ? " control" : " view"));
-            SetStatus("Запущено: mstsc " + args, CGood);
-        }
-        catch (Exception ex) { SetStatus("Ошибка: " + ex.Message, CBad); }
+        string user = list.SelectedItems[0].SubItems[1].Text;
+        LaunchWithConn(pc, "mstsc.exe", args,
+            "Подключаюсь к " + pc + " ...",
+            "Запущено: mstsc " + args,
+            "shadow", "session " + id + " (" + user + ")" + (chkControl.Checked ? " control" : " view"), true);
     }
 
     void Screenshot()
@@ -1039,37 +1107,38 @@ partial class MainForm : Form
         if (id == null) { SetStatus("Сначала найдите и выберите сессию", CWarn); return; }
         string args = "/shadow:" + id + " /v:" + pc;
         if (chkNoConsent.Checked) args += " /noConsentPrompt";
-        try
-        {
-            AutoConn(args);
-            var proc = Process.Start("mstsc.exe", args);
-            if (proc != null) MaximizeWhenReady(proc);
-            string user = list.SelectedItems[0].SubItems[1].Text;
-            Log("shadow-view", pc, "session " + id + " (" + user + ") view-only");
-            SetStatus("Открыт просмотр экрана: " + pc + " (" + user + ")", CGood);
-        }
-        catch (Exception ex) { SetStatus("Ошибка: " + ex.Message, CBad); }
+        string user = list.SelectedItems[0].SubItems[1].Text;
+        LaunchWithConn(pc, "mstsc.exe", args,
+            "Открываю просмотр экрана " + pc + " ...",
+            "Открыт просмотр экрана: " + pc + " (" + user + ")",
+            "shadow-view", "session " + id + " (" + user + ") view-only", true);
     }
 
     void OpenC()
     {
         string pc = GetPc(); if (pc == null) return;
-        try { EnsureConn(pc); Process.Start("explorer.exe", "\\\\" + pc + "\\c$"); Log("c$", pc, ""); SetStatus("Открываю \\\\" + pc + "\\c$", CGood); }
-        catch (Exception ex) { SetStatus("Ошибка: " + ex.Message, CBad); }
+        LaunchWithConn(pc, "explorer.exe", "\\\\" + pc + "\\c$",
+            "Подключаюсь к \\\\" + pc + "\\c$ ...",
+            "Открываю \\\\" + pc + "\\c$",
+            "c$", "", false);
     }
 
     void OpenMgmt()
     {
         string pc = GetPc(); if (pc == null) return;
-        try { EnsureConn(pc); Process.Start("mmc.exe", "compmgmt.msc /computer=" + pc); Log("compmgmt", pc, ""); SetStatus("Управление компьютером: " + pc, CGood); }
-        catch (Exception ex) { SetStatus("Ошибка: " + ex.Message, CBad); }
+        LaunchWithConn(pc, "mmc.exe", "compmgmt.msc /computer=" + pc,
+            "Открываю управление " + pc + " ...",
+            "Управление компьютером: " + pc,
+            "compmgmt", "", false);
     }
 
     void OpenRdp()
     {
         string pc = GetPc(); if (pc == null) return;
-        try { EnsureConn(pc); Process.Start("mstsc.exe", "/v:" + pc + " /f"); Log("rdp", pc, ""); SetStatus("Обычный RDP: " + pc, CGood); }
-        catch (Exception ex) { SetStatus("Ошибка: " + ex.Message, CBad); }
+        LaunchWithConn(pc, "mstsc.exe", "/v:" + pc + " /f",
+            "Открываю RDP к " + pc + " ...",
+            "Обычный RDP: " + pc,
+            "rdp", "", false);
     }
 
     void SendMsg()
@@ -1341,7 +1410,7 @@ partial class MainForm : Form
             string u = tu.Text.Trim();
             if (u.Length == 0) { SetStatus("Имя пользователя не задано", CWarn); return; }
             if (credUser != null) ClearCred();
-            credUser = u; credPass = tp.Text;
+            SetCred(u, tp.Text);
             Log("cred-set", "-", "учётная запись: " + u);
             UpdateCredUi();
             string pc = txtPc.Text.Trim();
@@ -1499,7 +1568,7 @@ partial class MainForm : Form
         if (args.Remove("--credtest"))
         {
             string host = args.Count > 0 ? args[0] : "";
-            credUser = "nouser_test"; credPass = "wrong";
+            SetCred("nouser_test", "wrong");
             string r = EnsureConn(host);
             File.WriteAllText(Path.Combine(Path.GetTempPath(), "srdp_credtest.txt"), "host=" + host + "\r\nresult=" + (r.Length == 0 ? "OK" : r) + "\r\n");
             return;

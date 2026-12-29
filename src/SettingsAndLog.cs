@@ -59,6 +59,15 @@ partial class MainForm
         catch { }
     }
 
+    static void WriteAllLinesAtomic(string path, string[] lines)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        string tmp = path + ".tmp";
+        File.WriteAllLines(tmp, lines, Encoding.UTF8);
+        File.Copy(tmp, path, true);
+        try { File.Delete(tmp); } catch { }
+    }
+
     static void SaveSettings()
     {
         try
@@ -70,8 +79,7 @@ partial class MainForm
                 foreach (var kv in Settings) lines.Add(kv.Key + "=" + kv.Value);
                 arr = lines.ToArray();
             }
-            Directory.CreateDirectory(Dir);
-            File.WriteAllLines(SettingsFile, arr, Encoding.UTF8);
+            WriteAllLinesAtomic(SettingsFile, arr);
         }
         catch { }
     }
@@ -181,7 +189,7 @@ partial class MainForm
         history.RemoveAll(delegate(string x) { return string.Equals(x, pc, StringComparison.OrdinalIgnoreCase); });
         history.Insert(0, pc);
         if (history.Count > 30) history.RemoveRange(30, history.Count - 30);
-        try { Directory.CreateDirectory(Dir); File.WriteAllLines(HistoryFile, history.ToArray(), Encoding.UTF8); } catch { }
+        try { WriteAllLinesAtomic(HistoryFile, history.ToArray()); } catch { }
         RefreshAuto();
     }
 
@@ -204,10 +212,9 @@ partial class MainForm
     {
         try
         {
-            Directory.CreateDirectory(Dir);
             var lines = new List<string>(pcs.Count);
             foreach (var p in pcs) lines.Add(p.Group + "|" + p.Name);
-            File.WriteAllLines(PcsFile, lines.ToArray(), Encoding.UTF8);
+            WriteAllLinesAtomic(PcsFile, lines.ToArray());
         }
         catch { }
     }
@@ -230,10 +237,9 @@ partial class MainForm
     {
         try
         {
-            Directory.CreateDirectory(Dir);
             var lines = new List<string>(notes.Count);
             foreach (var kv in notes) if (kv.Value.Length > 0) lines.Add(kv.Key + "|" + kv.Value);
-            File.WriteAllLines(NotesFile, lines.ToArray(), Encoding.UTF8);
+            WriteAllLinesAtomic(NotesFile, lines.ToArray());
         }
         catch { }
     }
@@ -272,10 +278,9 @@ partial class MainForm
     {
         try
         {
-            Directory.CreateDirectory(Dir);
             var lines = new List<string>(macs.Count);
             foreach (var kv in macs) lines.Add(kv.Key + "|" + kv.Value);
-            File.WriteAllLines(MacsFile, lines.ToArray(), Encoding.UTF8);
+            WriteAllLinesAtomic(MacsFile, lines.ToArray());
         }
         catch { }
     }

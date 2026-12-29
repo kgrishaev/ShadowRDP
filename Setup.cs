@@ -277,6 +277,7 @@ class SetupForm : Form
         Controls.AddRange(new Control[] { header, l, txtDir, btnBrowse, cStart, cDesk, cRun, cLaunch, btnOk, btnCancel });
         ResumeLayout(false);
         PerformLayout();
+        badge.Location = new Point(title.Right + 10, title.Top + 6);
     }
 
     static SetupButton MakeBtn(string text, Color c, Color fore, bool subtle)
