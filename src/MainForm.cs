@@ -851,6 +851,7 @@ partial class MainForm : Form
         mMaint.DropDownItems.Add(new ToolStripSeparator());
         mMaint.DropDownItems.Add("Обновить политики (gpupdate)", null, delegate { GpUpdate(); });
         mMaint.DropDownItems.Add("Удалённая установка ПО (.msi / .exe)...", null, delegate { ShowRemoteInstall(); });
+        mMaint.DropDownItems.Add("Датчики температуры (LibreHardwareMonitor)...", null, delegate { ShowDeploySensors(); });
         mMaint.DropDownItems.Add("Поиск программы по группе ПК...", null, delegate { ShowGroupAppSearch(); });
         mMaint.DropDownItems.Add("Быстрые скрипты / команды...", null, delegate { ShowScripts(); });
         mMaint.DropDownItems.Add("Редактор hosts...", null, delegate { ShowHosts(); });

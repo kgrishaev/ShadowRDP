@@ -654,8 +654,10 @@ partial class MainForm
         lv.Columns.Add("Параметр", 230); lv.Columns.Add("Значение", 340); lv.Columns.Add("Состояние", 120);
         var btnRef = MakeButton("Обновить", CTool, CFg);
         btnRef.Location = new Point(16, 530); btnRef.Size = new Size(112, 36); btnRef.Anchor = AnchorBL;
-        var lbl = MakeStatusLabel(new Point(140, 536), 580);
-        f.Controls.AddRange(new Control[] { lvCard, btnRef, lbl });
+        var btnLhm = MakeButton("Датчики (LHM)...", CTool, CFg);
+        btnLhm.Location = new Point(136, 530); btnLhm.Size = new Size(146, 36); btnLhm.Anchor = AnchorBL;
+        var lbl = MakeStatusLabel(new Point(294, 536), 426);
+        f.Controls.AddRange(new Control[] { lvCard, btnRef, btnLhm, lbl });
 
         Action load = delegate
         {
@@ -768,7 +770,7 @@ partial class MainForm
                     }
                     catch { add("SMART: прогноз отказа", "нет данных", "", CDim); }
                     add("ТЕМПЕРАТУРА ЦП И ДАТЧИКИ", "", "", CAccent);
-                    bool anyTemp = false;
+                    bool anyTemp = false, acpiDenied = false;
                     foreach (var hwmNs in new string[] { @"root\LibreHardwareMonitor", @"root\OpenHardwareMonitor" })
                     {
                         if (anyTemp) break;
@@ -798,23 +800,47 @@ partial class MainForm
                                 add("Тепловая зона (ACPI)", t.ToString("0") + " °C", t >= 85 ? "Перегрев" : (t >= 70 ? "Высокая" : "Норма"), TempColor(t));
                             });
                         }
+                        catch (UnauthorizedAccessException) { acpiDenied = true; }
+                        catch (ManagementException mex) { if (mex.ErrorCode == ManagementStatus.AccessDenied) acpiDenied = true; }
                         catch { }
                     }
                     if (!anyTemp)
                     {
                         try
                         {
-                            WmiEach(sc, "SELECT Name,Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation", delegate(ManagementObject o)
+                            WmiEach(sc, "SELECT Name,Temperature,HighPrecisionTemperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation", delegate(ManagementObject o)
                             {
-                                double t = Convert.ToDouble(o["Temperature"] ?? 0) - 273.15;
+                                double hp = Convert.ToDouble(o["HighPrecisionTemperature"] ?? 0);
+                                double t = hp > 2000 ? (hp / 10.0 - 273.15) : (Convert.ToDouble(o["Temperature"] ?? 0) - 273.15);
                                 if (t <= 5 || t >= 130) return;
                                 anyTemp = true;
-                                add("Тепловая зона (" + Convert.ToString(o["Name"]) + ")", t.ToString("0") + " °C", t >= 85 ? "Перегрев" : (t >= 70 ? "Высокая" : "Норма"), TempColor(t));
+                                add("Тепловая зона (" + Convert.ToString(o["Name"]) + ")", t.ToString("0.0") + " °C", t >= 85 ? "Перегрев" : (t >= 70 ? "Высокая" : "Норма"), TempColor(t));
                             });
                         }
                         catch { }
                     }
-                    if (!anyTemp) add("Температура ЦП", "BIOS/ACPI не отдаёт датчик (на десктопах требуется LibreHardwareMonitor)", "", CDim);
+                    if (!anyTemp)
+                    {
+                        try
+                        {
+                            WmiEach(sc, "SELECT Name,CurrentReading FROM Win32_TemperatureProbe", delegate(ManagementObject o)
+                            {
+                                if (o["CurrentReading"] == null) return;
+                                double t = Convert.ToDouble(o["CurrentReading"]) / 10.0;
+                                if (t <= 5 || t >= 130) return;
+                                anyTemp = true;
+                                add(Convert.ToString(o["Name"]) ?? "Датчик температуры", t.ToString("0.0") + " °C", t >= 85 ? "Перегрев" : (t >= 70 ? "Высокая" : "Норма"), TempColor(t));
+                            });
+                        }
+                        catch { }
+                    }
+                    if (!anyTemp)
+                    {
+                        string msg = acpiDenied
+                            ? "Нет прав администратора для чтения ACPI-датчиков (или нажмите «Датчики (LHM)...»)"
+                            : "BIOS/ACPI не отдаёт датчик — нажмите «Датчики (LHM)...» для установки LibreHardwareMonitor";
+                        add("Температура ЦП", msg, "", acpiDenied ? (object)CWarn : CDim);
+                    }
                 }
                 catch (Exception ex) { err = ShortErr(ex); }
                 try
@@ -834,6 +860,7 @@ partial class MainForm
             }) { IsBackground = true }.Start();
         };
         btnRef.Click += delegate { load(); };
+        btnLhm.Click += delegate { ShowDeploySensors(); load(); };
         f.Shown += delegate { load(); };
         f.ShowDialog(this);
         f.Dispose();

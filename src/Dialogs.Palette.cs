@@ -60,6 +60,7 @@ partial class MainForm
 
         // Обслуживание и групповые операции
         add("Обслуживание", "Удалённая установка ПО (.msi / .exe)", "install msi exe установка", delegate { ShowRemoteInstall(); });
+        add("Обслуживание", "Датчики температуры (установка LibreHardwareMonitor)", "lhm temp sensors hwinfo температура датчики", delegate { ShowDeploySensors(); });
         add("Обслуживание", "Поиск программы по группе ПК", "group app audit версия по группе", delegate { ShowGroupAppSearch(); });
         add("Обслуживание", "Быстрые скрипты и команды", "scripts cmd powershell скрипты", delegate { ShowScripts(); });
         add("Обслуживание", "Редактор файла hosts", "hosts dns", delegate { ShowHosts(); });

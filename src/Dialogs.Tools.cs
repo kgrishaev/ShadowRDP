@@ -1046,4 +1046,381 @@ partial class MainForm
         f.ShowDialog(this);
         f.Dispose();
     }
+
+    // ---------- 7. Развёртывание службы датчиков температуры (LibreHardwareMonitor) ----------
+    static string DownloadLatestLhmZip(out string savedPath)
+    {
+        savedPath = null;
+        try
+        {
+            string json = HttpGetString("https://api.github.com/repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest");
+            var ser = new System.Web.Script.Serialization.JavaScriptSerializer();
+            var root = ser.DeserializeObject(json) as Dictionary<string, object>;
+            if (root == null) return "некорректный ответ GitHub API";
+            object assetsObj;
+            var assets = root.TryGetValue("assets", out assetsObj) ? assetsObj as System.Collections.IEnumerable : null;
+            string url = null, fallbackUrl = null;
+            if (assets != null)
+            {
+                foreach (var aObj in assets)
+                {
+                    var a = aObj as Dictionary<string, object>;
+                    if (a == null) continue;
+                    object uo, no;
+                    string u = a.TryGetValue("browser_download_url", out uo) ? Convert.ToString(uo) : "";
+                    string n = a.TryGetValue("name", out no) ? Convert.ToString(no) : "";
+                    if (!n.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!u.StartsWith("https://github.com/LibreHardwareMonitor/", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (n.IndexOf("net472", StringComparison.OrdinalIgnoreCase) >= 0) { url = u; break; }
+                    if (fallbackUrl == null) fallbackUrl = u;
+                }
+            }
+            url = url ?? fallbackUrl;
+            if (url == null) return "в последнем релизе LibreHardwareMonitor не найден .zip архив";
+
+            string cacheDir = Path.Combine(Dir, "cache");
+            Directory.CreateDirectory(cacheDir);
+            string dst = Path.Combine(cacheDir, "LibreHardwareMonitor.zip");
+            string tmp = dst + ".tmp";
+            using (var rs = GhRequest(url).GetResponse())
+            using (var src = rs.GetResponseStream())
+            using (var fs = File.Create(tmp)) { src.CopyTo(fs); }
+            File.Copy(tmp, dst, true);
+            try { File.Delete(tmp); } catch { }
+            savedPath = dst;
+            return "";
+        }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    static void CopyDirRecursive(string srcDir, string dstDir)
+    {
+        Directory.CreateDirectory(dstDir);
+        foreach (var file in Directory.GetFiles(srcDir))
+            File.Copy(file, Path.Combine(dstDir, Path.GetFileName(file)), true);
+        foreach (var sub in Directory.GetDirectories(srcDir))
+            CopyDirRecursive(sub, Path.Combine(dstDir, Path.GetFileName(sub)));
+    }
+
+    static void StopLhmOnPc(string pc)
+    {
+        try
+        {
+            WmiEach(Scope(pc, @"root\cimv2"), "SELECT * FROM Win32_Process WHERE Name='LibreHardwareMonitor.exe'", delegate(ManagementObject o)
+            {
+                try { o.InvokeMethod("Terminate", new object[] { 0u }); } catch { }
+            });
+        }
+        catch { }
+    }
+
+    static string DeployLhmToPc(string pc, string sourceDir, Action<string> progress, out string details)
+    {
+        details = "";
+        const string localDir = @"C:\ProgramData\LibreHardwareMonitor";
+        const string taskName = "ShadowRDP-Sensors";
+        string uncDir = Unc(pc, localDir);
+        try
+        {
+            progress("подключение...");
+            string cerr = EnsureConn(pc);
+            if (cerr.Length > 0) return cerr;
+
+            progress("остановка старого...");
+            StopLhmOnPc(pc);
+            Thread.Sleep(500);
+
+            progress("копирование...");
+            CopyDirRecursive(sourceDir, uncDir);
+
+            string cfgPath = Path.Combine(uncDir, "LibreHardwareMonitor.config");
+            if (!File.Exists(cfgPath))
+            {
+                File.WriteAllText(cfgPath,
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<configuration>\r\n  <appSettings>\r\n" +
+                    "    <add key=\"startMinMenuItem\" value=\"true\" />\r\n" +
+                    "    <add key=\"minTrayMenuItem\" value=\"true\" />\r\n" +
+                    "  </appSettings>\r\n</configuration>\r\n", Encoding.UTF8);
+            }
+
+            progress("создание задачи...");
+            string sFlag = IsLocalPc(pc) ? "" : (" /s " + pc);
+            string o;
+            int rc = RunEx("schtasks.exe", "/create" + sFlag + " /tn \"" + taskName + "\" /tr \"\\\"" + localDir + "\\LibreHardwareMonitor.exe\\\"\" /sc onstart /ru SYSTEM /rl HIGHEST /f", out o, 25000);
+            if (rc != 0) return "schtasks /create: " + o.Trim().Replace("\r", " ").Replace("\n", " ");
+
+            progress("запуск...");
+            rc = RunEx("schtasks.exe", "/run" + sFlag + " /tn \"" + taskName + "\"", out o, 20000);
+            if (rc != 0) return "schtasks /run: " + o.Trim().Replace("\r", " ").Replace("\n", " ");
+
+            progress("проверка датчиков...");
+            Thread.Sleep(2500);
+            double? t = ReadHwMonitorCpuTemp(pc, @"root\LibreHardwareMonitor");
+            details = t.HasValue ? ("Работает · ЦП " + t.Value.ToString("0.0") + " °C") : "Задача запущена (датчики инициализируются)";
+            return "";
+        }
+        catch (Exception ex) { return ShortErr(ex); }
+    }
+
+    static string RemoveLhmFromPc(string pc, Action<string> progress)
+    {
+        const string localDir = @"C:\ProgramData\LibreHardwareMonitor";
+        const string taskName = "ShadowRDP-Sensors";
+        string uncDir = Unc(pc, localDir);
+        try
+        {
+            progress("подключение...");
+            string cerr = EnsureConn(pc);
+            if (cerr.Length > 0) return cerr;
+
+            progress("остановка...");
+            StopLhmOnPc(pc);
+            Thread.Sleep(500);
+
+            progress("удаление задачи...");
+            string sFlag = IsLocalPc(pc) ? "" : (" /s " + pc);
+            string o;
+            RunEx("schtasks.exe", "/delete" + sFlag + " /tn \"" + taskName + "\" /f", out o, 20000);
+
+            progress("удаление файлов...");
+            if (Directory.Exists(uncDir)) Directory.Delete(uncDir, true);
+            return "";
+        }
+        catch (Exception ex) { return ShortErr(ex); }
+    }
+
+    void ShowDeploySensors()
+    {
+        string curPc = txtPc.Text.Trim();
+        string cachedZip = Path.Combine(Path.Combine(Dir, "cache"), "LibreHardwareMonitor.zip");
+
+        var f = MakeDlg("Датчики температуры (LibreHardwareMonitor)", 840, 560, 680, 440);
+
+        var lSrc = new Label { Text = "Архив LibreHardwareMonitor (.zip) — распаковывается в C:\\ProgramData\\LibreHardwareMonitor и запускается от SYSTEM", ForeColor = CDim, AutoSize = true, Location = new Point(16, 12), Font = fSmall };
+        var txtZip = new TextBox { Location = new Point(16, 32), Size = new Size(510, 28), BackColor = CField, ForeColor = CFg, BorderStyle = BorderStyle.FixedSingle, Font = fSearch, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, Text = File.Exists(cachedZip) ? cachedZip : "" };
+        SetPlaceholder(txtZip, "Нажмите «Скачать с GitHub» или выберите .zip...");
+        SetTextBoxPadding(txtZip, 6);
+
+        var btnBrowse = MakeButton("Обзор...", CTool, CFg);
+        btnBrowse.Location = new Point(534, 30); btnBrowse.Size = new Size(92, 32); btnBrowse.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        var btnDl = MakeButton("Скачать с GitHub", CAccent, Color.White);
+        btnDl.Location = new Point(634, 30); btnDl.Size = new Size(190, 32); btnDl.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+        var lTarget = new Label { Text = "Целевой ПК или группа", ForeColor = CDim, AutoSize = true, Location = new Point(16, 72), Font = fSmall };
+        var cbTarget = new ComboBox { Location = new Point(16, 92), Size = new Size(380, 28), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = CField, ForeColor = CFg, FlatStyle = FlatStyle.Flat };
+        if (curPc.Length > 0) cbTarget.Items.Add("Текущий ПК: " + curPc);
+        foreach (var g in GroupNames()) cbTarget.Items.Add("Группа: " + g);
+        if (cbTarget.Items.Count > 0) cbTarget.SelectedIndex = 0;
+
+        var lv = MakeListView();
+        var lvCard = WrapList(lv, new Point(16, 132), new Size(808, 336), AnchorAll);
+        lv.Columns.Add("ПК", 180); lv.Columns.Add("Статус", 170); lv.Columns.Add("Подробности", 440);
+
+        var btnInstall = MakeButton("Установить и запустить", CGoodBtn, Color.White);
+        btnInstall.Location = new Point(16, 480); btnInstall.Size = new Size(206, 36); btnInstall.Anchor = AnchorBL;
+        var btnRemove = MakeButton("Удалить с ПК / группы", CBad, Color.White);
+        btnRemove.Location = new Point(230, 480); btnRemove.Size = new Size(194, 36); btnRemove.Anchor = AnchorBL;
+        var lbl = MakeStatusLabel(new Point(16, 526), 808);
+        lbl.Text = "LibreHardwareMonitor — бесплатный open-source агент датчиков (работает в фоне без окна у пользователя).";
+        f.Controls.AddRange(new Control[] { lSrc, txtZip, btnBrowse, btnDl, lTarget, cbTarget, lvCard, btnInstall, btnRemove, lbl });
+
+        btnBrowse.Click += delegate
+        {
+            using (var d = new OpenFileDialog { Title = "Выберите архив LibreHardwareMonitor (.zip)", Filter = "ZIP архив (*.zip)|*.zip|Все файлы|*.*" })
+            {
+                if (d.ShowDialog(f) == DialogResult.OK) txtZip.Text = d.FileName;
+            }
+        };
+
+        btnDl.Click += delegate
+        {
+            btnDl.Enabled = false; btnInstall.Enabled = false;
+            lbl.Text = "Скачиваю последний релиз LibreHardwareMonitor с GitHub ..."; lbl.ForeColor = CDim;
+            new Thread(delegate()
+            {
+                string saved;
+                string err = DownloadLatestLhmZip(out saved);
+                try
+                {
+                    if (!f.IsDisposed && f.IsHandleCreated)
+                        f.BeginInvoke(new Action(delegate
+                        {
+                            btnDl.Enabled = true; btnInstall.Enabled = true;
+                            if (err.Length > 0) { lbl.Text = "Ошибка загрузки: " + err; lbl.ForeColor = CBad; }
+                            else { txtZip.Text = saved; lbl.Text = "Архив скачан: " + saved; lbl.ForeColor = CGood; }
+                        }));
+                }
+                catch { }
+            }) { IsBackground = true }.Start();
+        };
+
+        Func<List<string>> getTargets = delegate
+        {
+            var targets = new List<string>();
+            if (cbTarget.SelectedItem == null) return targets;
+            string sel = cbTarget.SelectedItem.ToString();
+            if (sel.StartsWith("Текущий ПК: "))
+            {
+                string pc = sel.Substring("Текущий ПК: ".Length).Trim();
+                if (IsValidHost(pc)) targets.Add(pc);
+            }
+            else if (sel.StartsWith("Группа: "))
+            {
+                string grp = sel.Substring("Группа: ".Length);
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in pcs) if (p.Group == grp && seen.Add(p.Name)) targets.Add(p.Name);
+            }
+            return targets;
+        };
+
+        bool stop = false;
+        f.FormClosing += delegate { stop = true; };
+
+        btnInstall.Click += delegate
+        {
+            string zip = txtZip.Text.Trim();
+            if (!File.Exists(zip)) { lbl.Text = "Сначала скачайте с GitHub или выберите .zip архив LibreHardwareMonitor"; lbl.ForeColor = CWarn; return; }
+            var targets = getTargets();
+            if (targets.Count == 0) { lbl.Text = "Выберите ПК (в главном окне) или группу"; lbl.ForeColor = CWarn; return; }
+            if (MessageBox.Show(f, "Развернуть LibreHardwareMonitor (фоновая задача SYSTEM «ShadowRDP-Sensors») на " +
+                (targets.Count == 1 ? targets[0] : (targets.Count + " ПК")) + "?", "Подтверждение",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            stop = false;
+            btnInstall.Enabled = false; btnRemove.Enabled = false; btnDl.Enabled = false;
+            var rows = new Dictionary<string, ListViewItem>(StringComparer.OrdinalIgnoreCase);
+            lv.BeginUpdate(); lv.Items.Clear();
+            foreach (var nm in targets) { var it = new ListViewItem(nm); it.SubItems.Add("в очереди"); it.SubItems.Add(""); lv.Items.Add(it); rows[nm] = it; }
+            lv.EndUpdate();
+            lbl.Text = "Распаковываю архив ..."; lbl.ForeColor = CDim;
+
+            new Thread(delegate()
+            {
+                string tmpDir = Path.Combine(Path.GetTempPath(), "srdp_lhm_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                string extractErr = "";
+                string exeDir = null;
+                try
+                {
+                    Directory.CreateDirectory(tmpDir);
+                    string psOut;
+                    int rc = RunEx("powershell.exe", "-NoProfile -Command \"Expand-Archive -LiteralPath '" + zip.Replace("'", "''") + "' -DestinationPath '" + tmpDir.Replace("'", "''") + "' -Force\"", out psOut, 30000);
+                    if (rc != 0) extractErr = "не удалось распаковать .zip: " + psOut.Trim();
+                    else
+                    {
+                        var found = Directory.GetFiles(tmpDir, "LibreHardwareMonitor.exe", SearchOption.AllDirectories);
+                        if (found.Length == 0) extractErr = "в архиве не найден файл LibreHardwareMonitor.exe";
+                        else exeDir = Path.GetDirectoryName(found[0]);
+                    }
+                }
+                catch (Exception ex) { extractErr = ex.Message; }
+
+                if (extractErr.Length > 0)
+                {
+                    try { Directory.Delete(tmpDir, true); } catch { }
+                    try
+                    {
+                        if (!f.IsDisposed && f.IsHandleCreated)
+                            f.BeginInvoke(new Action(delegate { lbl.Text = extractErr; lbl.ForeColor = CBad; btnInstall.Enabled = true; btnRemove.Enabled = true; btnDl.Enabled = true; }));
+                    }
+                    catch { }
+                    return;
+                }
+
+                int done = 0, okCnt = 0, badCnt = 0;
+                object sync = new object();
+                RunLimited(targets, 4, delegate { return stop; }, delegate(string nm)
+                {
+                    Action<string> prog = delegate(string stText)
+                    {
+                        try { if (!f.IsDisposed && f.IsHandleCreated) f.BeginInvoke(new Action(delegate { rows[nm].SubItems[1].Text = stText; })); } catch { }
+                    };
+                    string det;
+                    string err = DeployLhmToPc(nm, exeDir, prog, out det);
+                    int cD, cOk, cBad;
+                    lock (sync) { done++; if (err.Length == 0) okCnt++; else badCnt++; cD = done; cOk = okCnt; cBad = badCnt; }
+                    try
+                    {
+                        if (!f.IsDisposed && f.IsHandleCreated)
+                            f.BeginInvoke(new Action(delegate
+                            {
+                                var it = rows[nm];
+                                it.SubItems[1].Text = err.Length == 0 ? "Установлено" : "Ошибка";
+                                it.SubItems[2].Text = err.Length == 0 ? det : err;
+                                it.Tag = err.Length == 0 ? (object)CGood : CBad;
+                                lv.Invalidate(it.Bounds);
+                                lbl.Text = "Готово: " + cD + " из " + targets.Count + "   ·   успешно: " + cOk + "   ошибок: " + cBad;
+                                lbl.ForeColor = cBad > 0 ? CWarn : CGood;
+                                Log("lhm-deploy", nm, err.Length > 0 ? "ERR " + err : det);
+                            }));
+                    }
+                    catch { }
+                }, delegate
+                {
+                    try { Directory.Delete(tmpDir, true); } catch { }
+                    try
+                    {
+                        if (!f.IsDisposed && f.IsHandleCreated)
+                            f.BeginInvoke(new Action(delegate { btnInstall.Enabled = true; btnRemove.Enabled = true; btnDl.Enabled = true; }));
+                    }
+                    catch { }
+                });
+            }) { IsBackground = true }.Start();
+        };
+
+        btnRemove.Click += delegate
+        {
+            var targets = getTargets();
+            if (targets.Count == 0) { lbl.Text = "Выберите ПК (в главном окне) или группу"; lbl.ForeColor = CWarn; return; }
+            if (MessageBox.Show(f, "Остановить и удалить LibreHardwareMonitor (задачу «ShadowRDP-Sensors» и C:\\ProgramData\\LibreHardwareMonitor) с " +
+                (targets.Count == 1 ? targets[0] : (targets.Count + " ПК")) + "?", "Подтверждение",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+            stop = false;
+            btnInstall.Enabled = false; btnRemove.Enabled = false; btnDl.Enabled = false;
+            var rows = new Dictionary<string, ListViewItem>(StringComparer.OrdinalIgnoreCase);
+            lv.BeginUpdate(); lv.Items.Clear();
+            foreach (var nm in targets) { var it = new ListViewItem(nm); it.SubItems.Add("в очереди"); it.SubItems.Add(""); lv.Items.Add(it); rows[nm] = it; }
+            lv.EndUpdate();
+
+            int done = 0, okCnt = 0, badCnt = 0;
+            object sync = new object();
+            RunLimited(targets, 4, delegate { return stop; }, delegate(string nm)
+            {
+                Action<string> prog = delegate(string stText)
+                {
+                    try { if (!f.IsDisposed && f.IsHandleCreated) f.BeginInvoke(new Action(delegate { rows[nm].SubItems[1].Text = stText; })); } catch { }
+                };
+                string err = RemoveLhmFromPc(nm, prog);
+                int cD, cOk, cBad;
+                lock (sync) { done++; if (err.Length == 0) okCnt++; else badCnt++; cD = done; cOk = okCnt; cBad = badCnt; }
+                try
+                {
+                    if (!f.IsDisposed && f.IsHandleCreated)
+                        f.BeginInvoke(new Action(delegate
+                        {
+                            var it = rows[nm];
+                            it.SubItems[1].Text = err.Length == 0 ? "Удалено" : "Ошибка";
+                            it.SubItems[2].Text = err.Length == 0 ? "Служба и файлы удалены" : err;
+                            it.Tag = err.Length == 0 ? (object)CGood : CBad;
+                            lv.Invalidate(it.Bounds);
+                            lbl.Text = "Удалено: " + cD + " из " + targets.Count + "   ·   успешно: " + cOk + "   ошибок: " + cBad;
+                            lbl.ForeColor = cBad > 0 ? CWarn : CGood;
+                            Log("lhm-remove", nm, err.Length > 0 ? "ERR " + err : "ok");
+                        }));
+                }
+                catch { }
+            }, delegate
+            {
+                try
+                {
+                    if (!f.IsDisposed && f.IsHandleCreated)
+                        f.BeginInvoke(new Action(delegate { btnInstall.Enabled = true; btnRemove.Enabled = true; btnDl.Enabled = true; }));
+                }
+                catch { }
+            });
+        };
+
+        f.ShowDialog(this);
+        f.Dispose();
+    }
 }

@@ -667,12 +667,26 @@ partial class MainForm
         try
         {
             double maxT = -1;
-            WmiEach(cimv2, "SELECT Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation", delegate(ManagementObject o)
+            WmiEach(cimv2, "SELECT Temperature,HighPrecisionTemperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation", delegate(ManagementObject o)
             {
-                double v = Convert.ToDouble(o["Temperature"] ?? 0) - 273.15;
+                double hp = Convert.ToDouble(o["HighPrecisionTemperature"] ?? 0);
+                double v = hp > 2000 ? (hp / 10.0 - 273.15) : (Convert.ToDouble(o["Temperature"] ?? 0) - 273.15);
                 if (v > 5 && v < 130 && v > maxT) maxT = v;
             });
             if (maxT > 0) { source = "ThermalZone"; return maxT; }
+        }
+        catch { }
+
+        try
+        {
+            double maxT = -1;
+            WmiEach(cimv2, "SELECT CurrentReading FROM Win32_TemperatureProbe", delegate(ManagementObject o)
+            {
+                if (o["CurrentReading"] == null) return;
+                double v = Convert.ToDouble(o["CurrentReading"]) / 10.0;
+                if (v > 5 && v < 130 && v > maxT) maxT = v;
+            });
+            if (maxT > 0) { source = "TemperatureProbe"; return maxT; }
         }
         catch { }
         return null;
