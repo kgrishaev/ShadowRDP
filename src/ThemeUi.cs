@@ -238,9 +238,41 @@ partial class MainForm
                 f.Close();
                 e.Handled = true;
             }
+            else if (e.Control && e.KeyCode == Keys.F)
+            {
+                TextBox found = FindFirstSearchBox(f);
+                if (found != null) { found.Focus(); found.SelectAll(); e.Handled = true; }
+            }
+            else if (e.KeyCode == Keys.F5)
+            {
+                Button refBtn = FindRefreshButton(f);
+                if (refBtn != null && refBtn.Enabled) { refBtn.PerformClick(); e.Handled = true; }
+            }
         };
         ApplyDarkTitleBar(f);
         return f;
+    }
+
+    static TextBox FindFirstSearchBox(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            var tb = c as TextBox;
+            if (tb != null && !tb.ReadOnly && !tb.Multiline && tb.Visible && tb.Enabled) return tb;
+            if (c.HasChildren) { var r = FindFirstSearchBox(c); if (r != null) return r; }
+        }
+        return null;
+    }
+
+    static Button FindRefreshButton(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            var b = c as Button;
+            if (b != null && b.Visible && (b.Text == "Обновить" || b.Text == "Пересчитать" || b.Text == "Перечитать")) return b;
+            if (c.HasChildren) { var r = FindRefreshButton(c); if (r != null) return r; }
+        }
+        return null;
     }
 
     TextBox MakeSearch(Point loc, int w)

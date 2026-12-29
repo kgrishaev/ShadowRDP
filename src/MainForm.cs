@@ -187,11 +187,11 @@ partial class MainForm : Form
         };
         statusHint = new Label
         {
-            Text = "F5 — обновить  ·  Ctrl+F — фильтр  ·  Ctrl+Alt+S — трей",
+            Text = "Ctrl+K — команды  ·  F5 — обновить  ·  Ctrl+Alt+S — трей",
             ForeColor = CMuted,
             AutoSize = false,
-            Size = new Size(320, 22),
-            Location = new Point(686, 4),
+            Size = new Size(340, 22),
+            Location = new Point(666, 4),
             Font = fSmall,
             TextAlign = ContentAlignment.MiddleRight,
             Anchor = AnchorStyles.Top | AnchorStyles.Right
@@ -315,6 +315,38 @@ partial class MainForm : Form
             if (pe != null) { txtPc.Text = pe.Name; Find(); }
         };
         tree.NodeMouseClick += delegate(object s, TreeNodeMouseClickEventArgs e) { tree.SelectedNode = e.Node; };
+        tree.AllowDrop = true;
+        tree.ItemDrag += delegate(object s, ItemDragEventArgs e)
+        {
+            var n = e.Item as TreeNode;
+            if (n != null && n.Tag is PcEntry) tree.DoDragDrop(n, DragDropEffects.Move);
+        };
+        tree.DragOver += delegate(object s, DragEventArgs e)
+        {
+            var pt = tree.PointToClient(new Point(e.X, e.Y));
+            var target = tree.GetNodeAt(pt);
+            if (target != null && e.Data.GetDataPresent(typeof(TreeNode)))
+                e.Effect = DragDropEffects.Move;
+            else
+                e.Effect = DragDropEffects.None;
+        };
+        tree.DragDrop += delegate(object s, DragEventArgs e)
+        {
+            var src = e.Data.GetData(typeof(TreeNode)) as TreeNode;
+            var pe = src != null ? src.Tag as PcEntry : null;
+            if (pe == null) return;
+            var pt = tree.PointToClient(new Point(e.X, e.Y));
+            var target = tree.GetNodeAt(pt);
+            if (target == null) return;
+            string destGroup = null;
+            if (target.Tag is PcEntry) destGroup = ((PcEntry)target.Tag).Group;
+            else if (target.Tag is string && ((string)target.Tag).StartsWith("g:")) destGroup = ((string)target.Tag).Substring(2);
+            if (string.IsNullOrEmpty(destGroup) || destGroup == pe.Group) return;
+            pe.Group = destGroup;
+            SavePcs();
+            BuildTree();
+            SetStatus(pe.Name + " перенесён в группу «" + destGroup + "»", CGood);
+        };
 
         lblTreeEmpty = new Label
         {
@@ -564,6 +596,8 @@ partial class MainForm : Form
         cm.Items.Add(new ToolStripSeparator());
         cm.Items.Add("Отправить сообщение...", null, delegate { SendMsg(); });
         cm.Items.Add("Завершить сессию...", null, delegate { Logoff(); });
+        cm.Items.Add(new ToolStripSeparator());
+        cm.Items.Add("Карточка пользователя AD...", null, delegate { ShowAdUser(); });
         cm.Items.Add("Копировать ID", null, delegate { if (list.SelectedItems.Count > 0) Clipboard.SetText(list.SelectedItems[0].Text); });
         cm.Opening += delegate(object s, System.ComponentModel.CancelEventArgs e) { if (list.SelectedItems.Count == 0 || Win7) e.Cancel = true; };
         list.ContextMenuStrip = cm;
@@ -621,7 +655,8 @@ partial class MainForm : Form
 
         KeyDown += delegate(object s, KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.F5) { Find(); e.Handled = true; }
+            if (e.Control && e.KeyCode == Keys.K) { ShowCommandPalette(); e.Handled = true; }
+            else if (e.KeyCode == Keys.F5) { Find(); e.Handled = true; }
             else if (e.Control && e.KeyCode == Keys.F) { txtTreeFilter.Focus(); txtTreeFilter.SelectAll(); e.Handled = true; }
             else if (e.Control && e.KeyCode == Keys.L) { txtPc.Focus(); txtPc.SelectAll(); e.Handled = true; }
         };
@@ -764,6 +799,7 @@ partial class MainForm : Form
     void BuildMoreMenu()
     {
         moreMenu = MakeMenu();
+        moreMenu.Items.Add("Командная палитра (Ctrl+K)...", null, delegate { ShowCommandPalette(); });
         moreMenu.Items.Add("Обновить информацию", null, delegate { Find(); });
         moreMenu.Items.Add("Скопировать сводку ПК", null, delegate { CopyPcSummary(); });
         moreMenu.Items.Add("Найти пользователя по сети...", null, delegate { FindUser(); });
@@ -771,6 +807,8 @@ partial class MainForm : Form
 
         var mDiag = MakeSubMenu("Диагностика и система");
         mDiag.DropDownItems.Add("Ресурсы и состояние (ЦП, память, диски)...", null, delegate { ShowHardware(); });
+        mDiag.DropDownItems.Add("Анализ места на диске C: (крупные папки)...", null, delegate { ShowDiskSpace(); });
+        mDiag.DropDownItems.Add("Проверка связи с удалённого ПК (Ping / порт)...", null, delegate { ShowRemoteNetTest(); });
         mDiag.DropDownItems.Add("Безопасность (BitLocker, Defender, USB)...", null, delegate { ShowSecurity(); });
         mDiag.DropDownItems.Add("Сбои, BSOD и Minidump...", null, delegate { ShowBsod(); });
         mDiag.DropDownItems.Add("Живой пинг с графиком...", null, delegate { ShowLivePing(); });
@@ -813,6 +851,7 @@ partial class MainForm : Form
         mMaint.DropDownItems.Add(new ToolStripSeparator());
         mMaint.DropDownItems.Add("Обновить политики (gpupdate)", null, delegate { GpUpdate(); });
         mMaint.DropDownItems.Add("Удалённая установка ПО (.msi / .exe)...", null, delegate { ShowRemoteInstall(); });
+        mMaint.DropDownItems.Add("Поиск программы по группе ПК...", null, delegate { ShowGroupAppSearch(); });
         mMaint.DropDownItems.Add("Быстрые скрипты / команды...", null, delegate { ShowScripts(); });
         mMaint.DropDownItems.Add("Редактор hosts...", null, delegate { ShowHosts(); });
         mMaint.DropDownItems.Add("Очистка Temp / кэша...", null, delegate { ShowTempClean(); });

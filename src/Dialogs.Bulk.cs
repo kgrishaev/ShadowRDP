@@ -715,4 +715,148 @@ partial class MainForm
             catch (Exception ex) { SetStatus("Ошибка отчёта: " + ex.Message, CBad); }
         }
     }
+
+    // ---------- поиск установленной программы по всей группе ПК ----------
+    void ShowGroupAppSearch()
+    {
+        var groups = GroupNames();
+        if (groups.Count == 0) { SetStatus("Сначала добавьте ПК в группы (или импортируйте из AD)", CWarn); return; }
+
+        var f = MakeDlg("Поиск программы по группе ПК", 860, 560, 680, 420);
+        var lApp = new Label { Text = "Название программы (часть имени, например: 1С, КриптоПро, Chrome, 7-Zip)", ForeColor = CDim, AutoSize = true, Location = new Point(16, 12), Font = fSmall };
+        var txtApp = MakeSearch(new Point(16, 32), 450);
+        txtApp.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        SetPlaceholder(txtApp, "Введите название программы...");
+
+        var lGrp = new Label { Text = "Группа", ForeColor = CDim, AutoSize = true, Location = new Point(478, 12), Font = fSmall, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        var cbGrp = new ComboBox { Location = new Point(478, 32), Size = new Size(220, 28), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = CField, ForeColor = CFg, FlatStyle = FlatStyle.Flat, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        foreach (var g in groups) cbGrp.Items.Add(g);
+        cbGrp.SelectedIndex = 0;
+
+        var btnGo = MakeButton("Искать", CAccent, Color.White);
+        btnGo.Location = new Point(708, 30); btnGo.Size = new Size(136, 32); btnGo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+        var lv = MakeListView();
+        var lvCard = WrapList(lv, new Point(16, 74), new Size(828, 396), AnchorAll);
+        lv.Columns.Add("ПК", 160);
+        lv.Columns.Add("Статус", 130);
+        lv.Columns.Add("Найденная программа", 330);
+        lv.Columns.Add("Версия", 180);
+
+        var btnCsv = MakeButton("Сохранить в CSV...", CTool, CFg);
+        btnCsv.Location = new Point(16, 482); btnCsv.Size = new Size(164, 36); btnCsv.Anchor = AnchorBL;
+        btnCsv.Click += delegate { SaveLvCsv(lv); };
+        var lbl = MakeStatusLabel(new Point(192, 488), 652);
+        lbl.Text = "Выберите группу, введите название программы и нажмите Enter. Двойной клик открывает ПК.";
+        f.Controls.AddRange(new Control[] { lApp, txtApp, lGrp, cbGrp, btnGo, lvCard, btnCsv, lbl });
+        f.AcceptButton = btnGo;
+
+        bool stop = false;
+        f.FormClosing += delegate { stop = true; };
+        lv.DoubleClick += delegate
+        {
+            if (lv.SelectedItems.Count == 0) return;
+            txtPc.Text = lv.SelectedItems[0].Text;
+            f.Close();
+            Find();
+        };
+
+        btnGo.Click += delegate
+        {
+            string q = txtApp.Text.Trim();
+            if (q.Length < 2) { lbl.Text = "Введите минимум 2 символа названия программы"; lbl.ForeColor = CWarn; return; }
+            string grp = cbGrp.SelectedItem.ToString();
+            var names = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in pcs) if (p.Group == grp && seen.Add(p.Name)) names.Add(p.Name);
+            if (names.Count == 0) return;
+
+            stop = false;
+            btnGo.Enabled = false;
+            var rows = new Dictionary<string, ListViewItem>(StringComparer.OrdinalIgnoreCase);
+            lv.BeginUpdate(); lv.Items.Clear();
+            foreach (var nm in names)
+            {
+                var it = new ListViewItem(nm);
+                it.SubItems.Add("проверка..."); it.SubItems.Add(""); it.SubItems.Add("");
+                lv.Items.Add(it); rows[nm] = it;
+            }
+            lv.EndUpdate();
+
+            int done = 0, foundCnt = 0, missCnt = 0, errCnt = 0;
+            object sync = new object();
+            lbl.Text = "Проверяю 0 из " + names.Count + " ..."; lbl.ForeColor = CDim;
+
+            RunLimited(names, 8, delegate { return stop; }, delegate(string nm)
+            {
+                string st = "", appName = "", ver = "";
+                Color col = CDim;
+                string ip, pi;
+                if (!PingHost(nm, 1000, out ip, out pi))
+                {
+                    st = "Офлайн"; col = CBad;
+                }
+                else
+                {
+                    try
+                    {
+                        var matches = new List<AppEntry>();
+                        foreach (var a in ListApps(nm))
+                            if (a.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) matches.Add(a);
+                        if (matches.Count > 0)
+                        {
+                            st = "Установлено";
+                            col = CGood;
+                            var nms = new List<string>();
+                            var vers = new List<string>();
+                            foreach (var m in matches)
+                            {
+                                nms.Add(m.Name);
+                                if (!string.IsNullOrEmpty(m.Version)) vers.Add(m.Version);
+                            }
+                            appName = string.Join("; ", nms.ToArray());
+                            ver = string.Join("; ", vers.ToArray());
+                        }
+                        else { st = "Не найдено"; col = CWarn; }
+                    }
+                    catch (Exception ex) { st = "Ошибка WMI"; appName = ShortErr(ex); col = CBad; }
+                }
+
+                int cD, cF, cM, cE;
+                lock (sync)
+                {
+                    done++;
+                    if (col == CGood) foundCnt++;
+                    else if (col == CWarn) missCnt++;
+                    else errCnt++;
+                    cD = done; cF = foundCnt; cM = missCnt; cE = errCnt;
+                }
+                try
+                {
+                    if (!stop && !f.IsDisposed && f.IsHandleCreated)
+                        f.BeginInvoke(new Action(delegate
+                        {
+                            var it = rows[nm];
+                            it.SubItems[1].Text = st;
+                            it.SubItems[2].Text = appName;
+                            it.SubItems[3].Text = ver;
+                            it.Tag = col;
+                            lv.Invalidate(it.Bounds);
+                            lbl.Text = "Проверено " + cD + " из " + names.Count + "   ·   установлено: " + cF + "   нет: " + cM + "   офлайн/ошибки: " + cE;
+                            lbl.ForeColor = cD >= names.Count ? (cM > 0 ? CWarn : CGood) : CDim;
+                            if (cD >= names.Count)
+                            {
+                                btnGo.Enabled = true;
+                                Log("group-app-search", "-", grp + " / " + q + ": found=" + cF + " miss=" + cM + " err=" + cE);
+                            }
+                        }));
+                }
+                catch { }
+            }, null);
+        };
+
+        f.Shown += delegate { txtApp.Focus(); };
+        f.ShowDialog(this);
+        f.Dispose();
+    }
 }

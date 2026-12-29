@@ -762,4 +762,288 @@ partial class MainForm
         f.ShowDialog(this);
         f.Dispose();
     }
+
+    // ---------- 5. Проверка сетевой связи С удалённого ПК (Ping / TCP порт) ----------
+    void ShowRemoteNetTest()
+    {
+        string pc = GetPc(); if (pc == null) return;
+        var f = MakeDlg("Проверка связи с " + pc, 720, 460, 580, 360);
+
+        var lHost = new Label { Text = "Целевой хост или IP (проверяется со стороны " + pc + ")", ForeColor = CDim, AutoSize = true, Location = new Point(16, 12), Font = fSmall };
+        var txtHost = MakeSearch(new Point(16, 32), 380);
+        txtHost.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        SetPlaceholder(txtHost, "Например: srv-1c.corp.local или 10.0.0.5");
+
+        var lPort = new Label { Text = "TCP порт (пусто — Ping)", ForeColor = CDim, AutoSize = true, Location = new Point(408, 12), Font = fSmall, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        var txtPort = new TextBox { Location = new Point(408, 32), Size = new Size(156, 28), BackColor = CField, ForeColor = CFg, BorderStyle = BorderStyle.FixedSingle, Font = fSearch, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+        SetPlaceholder(txtPort, "Напр. 1541, 443, 389");
+        SetTextBoxPadding(txtPort, 6);
+
+        var btnGo = MakeButton("Проверить", CAccent, Color.White);
+        btnGo.Location = new Point(574, 30); btnGo.Size = new Size(130, 32); btnGo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+        var outCard = new CardPanel { Location = new Point(16, 74), Size = new Size(688, 336), Padding = new Padding(10), Anchor = AnchorAll };
+        var box = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Both,
+            WordWrap = false,
+            BorderStyle = BorderStyle.None,
+            BackColor = CPanel,
+            ForeColor = CFg,
+            Font = fMono,
+            Text = "Введите адрес сервера (и при необходимости TCP-порт) и нажмите «Проверить».\r\n\r\n" +
+                   "Проверка выполняется непосредственно на " + pc + " — удобно для диагностики:\r\n" +
+                   "  • видит ли ПК сервер 1С (порт 1541 / 1560)\r\n" +
+                   "  • доступен ли контроллер домена (389 / 445) или почта (443 / 587)\r\n" +
+                   "  • проходит ли DNS-разрешение имени на стороне пользователя"
+        };
+        outCard.Controls.Add(box);
+        var lbl = MakeStatusLabel(new Point(16, 422), 688);
+        f.Controls.AddRange(new Control[] { lHost, txtHost, lPort, txtPort, btnGo, outCard, lbl });
+        f.AcceptButton = btnGo;
+
+        btnGo.Click += delegate
+        {
+            string target = txtHost.Text.Trim();
+            string portStr = txtPort.Text.Trim();
+            if (!IsValidHost(target)) { lbl.Text = "Введите корректное имя хоста или IP-адрес"; lbl.ForeColor = CBad; return; }
+            int port = 0;
+            if (portStr.Length > 0 && (!int.TryParse(portStr, out port) || port < 1 || port > 65535))
+            {
+                lbl.Text = "Порт должен быть числом от 1 до 65535"; lbl.ForeColor = CBad; return;
+            }
+
+            string cmd = port > 0
+                ? "powershell -NoProfile -Command \"$r = Test-NetConnection -ComputerName '" + target + "' -Port " + port + " -WarningAction SilentlyContinue; " +
+                  "Write-Output ('Host: ' + $r.ComputerName); Write-Output ('RemoteAddress: ' + $r.RemoteAddress); " +
+                  "Write-Output ('Port: ' + $r.RemotePort); Write-Output ('TcpTestSucceeded: ' + $r.TcpTestSucceeded); " +
+                  "if ($r.PingReplyDetails) { Write-Output ('PingMs: ' + $r.PingReplyDetails.RoundtripTime) }\""
+                : "ping -n 4 " + target;
+
+            btnGo.Enabled = false;
+            lbl.Text = "Выполняю проверку с " + pc + " до " + target + (port > 0 ? ":" + port : "") + " ...";
+            lbl.ForeColor = CDim;
+            box.Text = "Запуск на " + pc + "...";
+
+            new Thread(delegate()
+            {
+                string outp;
+                string err = RemoteCmdWithOutput(pc, cmd, 30000, out outp);
+                try
+                {
+                    f.BeginInvoke(new Action(delegate
+                    {
+                        btnGo.Enabled = true;
+                        Log("remote-nettest", pc, target + (port > 0 ? ":" + port : " ping") + (err.Length > 0 ? " ERR " + err : " ok"));
+                        if (err.Length > 0)
+                        {
+                            lbl.Text = "Ошибка: " + err; lbl.ForeColor = CBad;
+                            box.Text = (outp.Length > 0 ? outp + Environment.NewLine + Environment.NewLine : "") + "Ошибка: " + err;
+                        }
+                        else
+                        {
+                            box.Text = outp.Length > 0 ? outp : "(нет вывода)";
+                            bool ok = port > 0
+                                ? outp.IndexOf("TcpTestSucceeded: True", StringComparison.OrdinalIgnoreCase) >= 0
+                                : (outp.IndexOf("TTL=", StringComparison.OrdinalIgnoreCase) >= 0);
+                            lbl.Text = ok
+                                ? ("✓ " + pc + " видит " + target + (port > 0 ? ":" + port : ""))
+                                : ("✗ " + pc + " НЕ может подключиться к " + target + (port > 0 ? ":" + port : ""));
+                            lbl.ForeColor = ok ? CGood : CBad;
+                        }
+                    }));
+                }
+                catch { }
+            }) { IsBackground = true }.Start();
+        };
+
+        f.Shown += delegate { txtHost.Focus(); };
+        f.ShowDialog(this);
+        f.Dispose();
+    }
+
+    // ---------- 6. Анализ места на диске C: (крупные папки) ----------
+    static long DirSizeCancel(string path, Func<bool> stop)
+    {
+        if (stop()) return 0;
+        long sum = 0;
+        try
+        {
+            var root = new DirectoryInfo(path);
+            foreach (var fi in root.GetFiles())
+            {
+                if (stop()) return sum;
+                try { sum += fi.Length; } catch { }
+            }
+            foreach (var di in root.GetDirectories())
+            {
+                if (stop()) return sum;
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                sum += DirSizeCancel(di.FullName, stop);
+            }
+        }
+        catch { }
+        return sum;
+    }
+
+    void ShowDiskSpace()
+    {
+        string pc = GetPc(); if (pc == null) return;
+        var f = MakeDlg("Анализ места на диске C: — " + pc, 820, 560, 640, 420);
+
+        var info = new Label { Text = "Крупнейшие папки в C:\\Users, C:\\ProgramData, C:\\Windows\\Temp и корне C:\\ (двойной клик — открыть в Проводнике)", ForeColor = CDim, Font = fSmall, AutoSize = false, Size = new Size(788, 22), Location = new Point(16, 12), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+        var lv = MakeListView(false);
+        var lvCard = WrapList(lv, new Point(16, 40), new Size(788, 434), AnchorAll);
+        lv.Columns.Add("Папка", 410);
+        lv.Columns.Add("Размер", 150);
+        lv.Columns.Add("Путь UNC", 210);
+
+        var btnOpen = MakeButton("Открыть в Проводнике", CTool, CFg);
+        btnOpen.Location = new Point(16, 486); btnOpen.Size = new Size(192, 36); btnOpen.Anchor = AnchorBL;
+        var btnRef = MakeButton("Пересчитать", CTool, CFg);
+        btnRef.Location = new Point(216, 486); btnRef.Size = new Size(124, 36); btnRef.Anchor = AnchorBL;
+        var btnStop = MakeButton("Остановить", CBad, Color.White);
+        btnStop.Location = new Point(348, 486); btnStop.Size = new Size(116, 36); btnStop.Anchor = AnchorBL;
+        btnStop.Enabled = false;
+        var lbl = MakeStatusLabel(new Point(16, 530), 788);
+        f.Controls.AddRange(new Control[] { info, lvCard, btnOpen, btnRef, btnStop, lbl });
+
+        long maxBytes = 1;
+        lv.DrawSubItem -= DrawSub;
+        lv.DrawSubItem += delegate(object s, DrawListViewSubItemEventArgs e)
+        {
+            bool sel = e.Item.Selected;
+            Color back = sel ? CAccentMuted : (e.ItemIndex % 2 == 0 ? CPanel : CAlt);
+            using (var br = new SolidBrush(back)) e.Graphics.FillRectangle(br, e.Bounds);
+            if (!sel)
+                using (var pen = new Pen(CRowLine, 1f))
+                    e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            if (e.ColumnIndex == 1 && e.Item.Tag is long)
+            {
+                long sz = (long)e.Item.Tag;
+                int w = (int)((e.Bounds.Width - 8) * ((double)sz / Math.Max(1L, maxBytes)));
+                if (w > 0)
+                {
+                    Color bc = sz >= 10L * 1073741824 ? CBad : (sz >= 2L * 1073741824 ? CWarn : CAccent);
+                    using (var br = new SolidBrush(Color.FromArgb(sel ? 105 : 70, bc)))
+                        e.Graphics.FillRectangle(br, e.Bounds.X + 3, e.Bounds.Y + 4, w, e.Bounds.Height - 8);
+                }
+            }
+            Color fore = e.ColumnIndex == 2 ? CDim : CFg;
+            var r = new Rectangle(e.Bounds.X + 10, e.Bounds.Y, e.Bounds.Width - 12, e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, e.SubItem.Text, lv.Font, r, fore,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        };
+
+        Action openSel = delegate
+        {
+            if (lv.SelectedItems.Count == 0) return;
+            string unc = lv.SelectedItems[0].SubItems[2].Text;
+            if (string.IsNullOrEmpty(unc)) return;
+            LaunchWithConn(pc, "explorer.exe", unc, "Открываю " + unc + " ...", "Открыто: " + unc, "disk-open", unc, false);
+        };
+        btnOpen.Click += delegate { openSel(); };
+        lv.DoubleClick += delegate { openSel(); };
+
+        bool stop = false;
+        f.FormClosing += delegate { stop = true; };
+        btnStop.Click += delegate { stop = true; btnStop.Enabled = false; lbl.Text = "Останавливаю сканирование ..."; lbl.ForeColor = CWarn; };
+
+        Action load = delegate
+        {
+            stop = false;
+            btnRef.Enabled = false; btnStop.Enabled = true;
+            lv.Items.Clear();
+            lbl.Text = "Сканирую папки на " + pc + " (это может занять 15–60 с) ..."; lbl.ForeColor = CDim;
+            new Thread(delegate()
+            {
+                var results = new List<object[]>(); // { label, sizeBytes, unc }
+                string err = null;
+                try
+                {
+                    string cerr = EnsureConn(pc);
+                    if (cerr.Length > 0) throw new InvalidOperationException(cerr);
+                    var scanTargets = new List<string[]>();
+
+                    // Профили пользователей (главный источник переполнения C:)
+                    string usersUnc = Unc(pc, @"C:\Users");
+                    if (Directory.Exists(usersUnc))
+                    {
+                        foreach (var d in Directory.GetDirectories(usersUnc))
+                        {
+                            string u = Path.GetFileName(d);
+                            if ((new DirectoryInfo(d).Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                            if (u.Equals("Public", StringComparison.OrdinalIgnoreCase) || u.Equals("Default", StringComparison.OrdinalIgnoreCase) || u.Equals("All Users", StringComparison.OrdinalIgnoreCase)) continue;
+                            scanTargets.Add(new string[] { @"C:\Users\" + u, d });
+                        }
+                    }
+                    // Ключевые системные и корневые папки
+                    string[] extra = { @"C:\Windows\Temp", @"C:\Windows\SoftwareDistribution", @"C:\Windows\Logs", @"C:\ProgramData", @"C:\Temp", @"C:\inetpub" };
+                    foreach (var exPath in extra)
+                    {
+                        string u = Unc(pc, exPath);
+                        if (Directory.Exists(u)) scanTargets.Add(new string[] { exPath, u });
+                    }
+
+                    int idx = 0;
+                    foreach (var t in scanTargets)
+                    {
+                        if (stop) break;
+                        idx++;
+                        string curName = t[0];
+                        int curIdx = idx, tot = scanTargets.Count;
+                        try
+                        {
+                            if (!f.IsDisposed && f.IsHandleCreated)
+                                f.BeginInvoke(new Action(delegate { lbl.Text = "Сканирую (" + curIdx + "/" + tot + "): " + curName + " ..."; }));
+                        }
+                        catch { break; }
+                        long sz = DirSizeCancel(t[1], delegate { return stop; });
+                        results.Add(new object[] { t[0], sz, t[1] });
+                    }
+                    results.Sort(delegate(object[] a, object[] b) { return ((long)b[1]).CompareTo((long)a[1]); });
+                }
+                catch (Exception ex) { err = ShortErr(ex); }
+
+                try
+                {
+                    if (!f.IsDisposed && f.IsHandleCreated)
+                        f.BeginInvoke(new Action(delegate
+                        {
+                            maxBytes = results.Count > 0 ? Math.Max(1L, (long)results[0][1]) : 1L;
+                            long sum = 0;
+                            lv.BeginUpdate();
+                            lv.Items.Clear();
+                            foreach (var r in results)
+                            {
+                                long sz = (long)r[1];
+                                sum += sz;
+                                var it = new ListViewItem((string)r[0]);
+                                it.SubItems.Add(FmtSize(sz));
+                                it.SubItems.Add((string)r[2]);
+                                it.Tag = sz;
+                                lv.Items.Add(it);
+                            }
+                            lv.EndUpdate();
+                            if (err != null) { lbl.Text = "Ошибка: " + err; lbl.ForeColor = CBad; }
+                            else
+                            {
+                                lbl.Text = (stop ? "Остановлено. " : "Готово. ") + "Просканировано папок: " + results.Count + "   ·   суммарно: " + FmtSize(sum);
+                                lbl.ForeColor = stop ? CWarn : CGood;
+                            }
+                            btnRef.Enabled = true; btnStop.Enabled = false;
+                        }));
+                }
+                catch { }
+            }) { IsBackground = true }.Start();
+        };
+
+        btnRef.Click += delegate { load(); };
+        f.Shown += delegate { load(); };
+        f.ShowDialog(this);
+        f.Dispose();
+    }
 }

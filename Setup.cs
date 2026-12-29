@@ -201,14 +201,32 @@ class SetupForm : Form
     CheckBox cStart, cDesk, cRun, cLaunch;
     SetupButton btnOk, btnBrowse, btnCancel;
 
-    static readonly Color CBg = Color.FromArgb(17, 19, 24);
-    static readonly Color CPanel = Color.FromArgb(27, 31, 39);
-    static readonly Color CField = Color.FromArgb(34, 39, 50);
-    static readonly Color CFg = Color.FromArgb(236, 239, 244);
-    static readonly Color CDim = Color.FromArgb(139, 148, 168);
-    static readonly Color CBorder = Color.FromArgb(46, 53, 68);
-    static readonly Color CAccent = Color.FromArgb(76, 141, 255);
-    static readonly Color CTool = Color.FromArgb(38, 43, 55);
+    static readonly bool IsDark = DetectDarkTheme();
+    static readonly Color CBg = IsDark ? Color.FromArgb(17, 19, 24) : Color.FromArgb(245, 246, 249);
+    static readonly Color CPanel = IsDark ? Color.FromArgb(27, 31, 39) : Color.FromArgb(255, 255, 255);
+    static readonly Color CField = IsDark ? Color.FromArgb(34, 39, 50) : Color.FromArgb(248, 249, 252);
+    static readonly Color CFg = IsDark ? Color.FromArgb(236, 239, 244) : Color.FromArgb(23, 26, 33);
+    static readonly Color CDim = IsDark ? Color.FromArgb(139, 148, 168) : Color.FromArgb(91, 100, 118);
+    static readonly Color CBorder = IsDark ? Color.FromArgb(46, 53, 68) : Color.FromArgb(216, 222, 233);
+    static readonly Color CAccent = IsDark ? Color.FromArgb(76, 141, 255) : Color.FromArgb(37, 99, 235);
+    static readonly Color CTool = IsDark ? Color.FromArgb(38, 43, 55) : Color.FromArgb(236, 240, 247);
+
+    static bool DetectDarkTheme()
+    {
+        try
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+            {
+                if (k != null)
+                {
+                    object v = k.GetValue("AppsUseLightTheme");
+                    if (v is int) return (int)v == 0;
+                }
+            }
+        }
+        catch { }
+        return true;
+    }
 
     public SetupForm(string dir)
     {
@@ -224,7 +242,7 @@ class SetupForm : Form
         ForeColor = CFg;
         Font = new Font("Segoe UI", 9.5f);
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-        HandleCreated += delegate { try { int v = 1; DwmSetWindowAttribute(Handle, 20, ref v, 4); } catch { } };
+        HandleCreated += delegate { try { int v = IsDark ? 1 : 0; DwmSetWindowAttribute(Handle, 20, ref v, 4); } catch { } };
 
         var ver = Assembly.GetExecutingAssembly().GetName().Version;
         string verStr = "v" + ver.Major + "." + ver.Minor + "." + ver.Build;
@@ -287,7 +305,7 @@ class SetupForm : Form
             Text = text,
             BaseColor = c,
             BaseFore = fore,
-            HoverColor = subtle ? Color.FromArgb(60, 67, 88) : ControlPaint.Light(c, 0.14f),
+            HoverColor = subtle ? (IsDark ? Color.FromArgb(49, 56, 72) : Color.FromArgb(224, 230, 241)) : ControlPaint.Light(c, 0.14f),
             DownColor = ControlPaint.Dark(c, 0.12f),
             BorderColor = subtle ? CBorder : Color.Transparent,
             Font = new Font("Segoe UI Semibold", 9.2f)
